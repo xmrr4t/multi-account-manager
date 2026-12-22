@@ -1,0 +1,11 @@
+{
+  "name": "multi-account-manager-website",
+  "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "multi-account-manager.najam.web.id", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./",
+    "not_found_handling": "404-page"
+  }
+}

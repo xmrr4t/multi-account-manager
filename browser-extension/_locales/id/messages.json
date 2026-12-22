@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Pendamping Browser Multi Account Manager"
+  },
+  "extDesc": {
+    "message": "Hubungkan ke Multi Account Manager Desktop lokal agar Muse, Hark, Cue, Dot, Xiaodou, dan model kustom dapat membaca halaman dengan aman serta mengotomatiskan Chrome."
+  },
+  "actionTitle": {
+    "message": "Buka Panel Samping Multi Account Manager"
+  }
+}

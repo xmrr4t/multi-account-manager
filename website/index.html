@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Multi Account Manager is an open-source cross-platform AI multi-account isolation, AI group chat orchestration, and local/remote desktop control workbench for macOS, Windows, Android, and iOS."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Multi Account Manager · AI Workspace" />
+    <meta
+      property="og:description"
+      content="OS-native multi-account isolation, multi-AI group chat orchestration, built-in brain with local & remote Computer Use, bidirectional MCP bridge, embedded sing-box proxy pool across 4 platforms, and zero-knowledge encrypted sync."
+    />
+    <meta property="og:image" content="./assets/desktop-group-chat.png" />
+    <meta name="theme-color" content="#eaf1fc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1a" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="./assets/app-logo.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <title>Multi Account Manager · AI Workspace</title>
+  </head>
+  <body>
+    <div class="ambient-scene" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+      <div class="grain-layer"></div>
+    </div>
+
+    <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <div class="header-glass glass-panel">
+          <a class="brand" href="./" aria-label="Multi Account Manager Home">
+            <img src="./assets/app-logo.svg" width="32" height="32" alt="" />
+            <span class="brand-name" data-i18n="brand">Multi Account Manager</span>
+            <span class="version-pill mono" id="release-version">v0.7.0</span>
+          </a>
+
+          <nav class="site-nav" aria-label="Primary navigation">
+            <a href="#showcase" data-i18n="nav_showcase">Preview</a>
+            <a href="#capabilities" data-i18n="nav_capabilities">Features</a>
+            <a href="./guide.html" data-i18n="nav_guide">Guide</a>
+            <a href="#security" data-i18n="nav_security">Security</a>
+            <a href="#download" data-i18n="nav_download">Download</a>
+            <a href="#faq" data-i18n="nav_faq">Community</a>
+          </nav>
+
+          <div class="header-actions">
+            <button
+              class="icon-pill"
+              id="lang-toggle"
+              type="button"
+              aria-label="Switch language"
+              title="English / Bahasa Indonesia"
+            >
+              ID
+            </button>
+            <button
+              class="icon-pill"
+              id="theme-toggle"
+              type="button"
+              aria-label="Toggle light or dark theme"
+              title="Toggle theme"
+            >
+              <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+              <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            </button>
+            <a
+              class="icon-pill x-nav-pill"
+              href="#"
+              aria-label="X"
+              title="X"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+              </svg>
+            </a>
+            <a
+              class="github-pill"
+              href="https://github.com/xmrr4t/multi-account-manager"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+              </svg>
+              <span>GitHub</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="wrap hero-grid">
+          <div class="hero-copy reveal">
+            <div class="eyebrow-pill glass-chip">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span data-i18n="hero_badge">Tauri 2 Native · Apache-2.0 Open Source</span>
+            </div>
+
+            <h1 id="hero-title">
+              <span data-i18n="hero_title_1">Isolated AI Accounts,</span>
+              <span class="gradient-ink" data-i18n="hero_title_2">Orchestrated in One Window.</span>
+            </h1>
+
+            <p class="hero-description" data-i18n="hero_desc">
+              OS-native container isolation for every AI account with live quota failover, multi-AI group chats, built-in brain, local &amp; remote Computer Use, bidirectional MCP bridge, and zero-knowledge sync.
+            </p>
+
+            <div class="hero-actions">
+              <a class="btn btn-primary" id="hero-download-btn" href="#download">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span id="hero-download-label" data-i18n="hero_cta_primary">Download Multi Account Manager</span>
+              </a>
+              <a class="btn btn-glass" href="./guide.html" data-i18n="hero_cta_guide">Visual Guide</a>
+              <a
+                class="btn btn-ghost"
+                href="https://github.com/xmrr4t/multi-account-manager"
+                target="_blank"
+                rel="noreferrer"
+                data-i18n="hero_cta_source"
+              >
+                Source Code →
+              </a>
+            </div>
+
+            <ul class="hero-metrics" aria-label="Key metrics">
+              <li class="glass-chip">
+                <strong data-i18n="metric_platforms_val">4 Native OS</strong>
+                <span data-i18n="metric_platforms">macOS · Win · Mobile</span>
+              </li>
+              <li class="glass-chip">
+                <strong data-i18n="metric_tools_val">10 Tools</strong>
+                <span data-i18n="metric_tools">Local / Remote Control</span>
+              </li>
+              <li class="glass-chip">
+                <strong>AES-256</strong>
+                <span data-i18n="metric_crypto">Zero-Knowledge Sync</span>
+              </li>
+            </ul>
+
+            <div class="hero-social" aria-label="Social and community links">
+              <a class="social-pill social-pill-x glass-chip" href="#">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+                <span class="mono">@xadmhm</span>
+              </a>
+              <a class="social-pill glass-chip" href="#">
+                <span>Telegram</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+              <a class="social-pill glass-chip" href="#faq">
+                <span data-i18n="hero_social_group">QQ / WeChat Groups</span>
+                <span aria-hidden="true">↓</span>
+              </a>
+            </div>
+          </div>
+
+          <div class="hero-stage reveal" style="--delay: 100ms">
+            <div class="stage-backdrop-card" aria-hidden="true"></div>
+            <figure class="glass-window">
+              <figcaption class="window-chrome">
+                <span class="traffic-lights" aria-hidden="true">
+                  <i></i><i></i><i></i>
+                </span>
+                <span class="window-brand">
+                  <img src="./assets/app-logo.svg" width="16" height="16" alt="" />
+                  <span data-i18n="brand">Multi Account Manager</span>
+                </span>
+                <span class="window-tag" data-i18n="hero_window_tag">Multi-AI Group Chat</span>
+              </figcaption>
+              <img
+                class="window-img"
+                src="./assets/desktop-group-chat.png"
+                width="2480"
+                height="1600"
+                alt="Multi Account Manager desktop multi-AI group chat interface"
+                fetchpriority="high"
+              />
+            </figure>
+
+            <div class="float-badge float-top glass-panel" aria-hidden="true">
+              <span class="badge-icon">⚡</span>
+              <div>
+                <strong data-i18n="float_1_title">Direct Protocol Engine</strong>
+                <small data-i18n="float_1_desc">Lightweight · Switchable WebView</small>
+              </div>
+            </div>
+
+            <div class="float-badge float-bottom glass-panel" aria-hidden="true">
+              <span class="badge-icon">🖥️</span>
+              <div>
+                <strong data-i18n="float_2_title">Local &amp; Remote Control</strong>
+                <small class="mono">Cmd/Ctrl+Shift+Esc</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="services-section" aria-labelledby="services-title">
+        <div class="wrap">
+          <div class="services-bar glass-panel reveal">
+            <h2 id="services-title" data-i18n="services_title">Built-In Providers</h2>
+            <ul class="service-pills">
+              <li><img src="./assets/muse.png" width="20" height="20" alt="" /><span>Muse · Meta</span></li>
+              <li><img src="./assets/hark.svg" width="20" height="20" alt="" /><span>Hark</span></li>
+              <li><img src="./assets/cue.png" width="20" height="20" alt="" /><span>Cue · Manus</span></li>
+              <li><img src="./assets/xiaodou.png" width="20" height="20" alt="" /><span>Xiaodou · Doubao</span></li>
+              <li><img src="./assets/dot.png" width="20" height="20" alt="" /><span>ChatGPT · Dot</span></li>
+              <li class="pill-text"><span class="dot-tag"></span><span>Instinct</span></li>
+              <li class="pill-text"><span class="dot-tag"></span><span>Grok Bot</span></li>
+              <li class="pill-text"><span class="dot-tag accent"></span><span data-i18n="service_ext">Built-in Brain / API / CLI / Custom Sites</span></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section showcase-section" id="showcase" aria-labelledby="showcase-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <p class="kicker" data-i18n="showcase_kicker">Live Interface Preview</p>
+            <h2 id="showcase-title" data-i18n="showcase_title">Sessions, quotas, group chats &amp; proxies in one screen</h2>
+          </div>
+
+          <div class="showcase-shell glass-panel reveal" style="--delay: 80ms">
+            <div class="segmented-tabs" role="tablist" aria-label="Feature interface preview" data-tab-group="showcase">
+              <div class="tab-slider" id="showcase-slider" aria-hidden="true"></div>
+              <button class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-tab="group" data-i18n="tab_group">Group Orchestration</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="overview" data-i18n="tab_overview">Accounts &amp; Quotas</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="proxy" data-i18n="tab_proxy">Proxy Pool</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="roles" data-i18n="tab_roles">Cue Multi-Roles</button>
+            </div>
+
+            <div class="showcase-stage">
+              <div class="showcase-info">
+                <span class="showcase-tag mono" id="showcase-badge">GROUP ORCHESTRATION</span>
+                <h3 id="showcase-heading" data-i18n="sc_group_title">Bring AI assistants from different platforms into one group</h3>
+                <p id="showcase-copy" data-i18n="sc_group_desc">
+                  Supports Parallel, Review Pipeline, A2A Relay, and Commander Delegation (1–3 rounds). Mention @member, @channel, or @all across web, protocol, built-in brain, and external API/CLI agents with inline PDF &amp; media previews.
+                </p>
+                <ul class="showcase-points" id="showcase-points">
+                  <li data-i18n="sc_group_p1">Auto-selects highest-quota account per channel with failure cooldown failover</li>
+                  <li data-i18n="sc_group_p2">Shared context, reusable Skills, round summaries, and clean topic isolation</li>
+                  <li data-i18n="sc_group_p3">Custom provider &amp; group ordering plus drag-and-drop file uploads</li>
+                </ul>
+              </div>
+
+              <figure class="showcase-frame">
+                <img
+                  id="showcase-image"
+                  src="./assets/desktop-group-chat.png"
+                  width="2480"
+                  height="1600"
+                  alt="Multi-AI group chat orchestration preview"
+                  loading="lazy"
+                />
+              </figure>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section capabilities-section" id="capabilities" aria-labelledby="cap-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <p class="kicker" data-i18n="cap_kicker">v0.7.0 Capabilities</p>
+            <h2 id="cap-title" data-i18n="cap_title">More than an account switcher — an agent workbench</h2>
+          </div>
+
+          <div class="bento-grid">
+            <article class="bento-card bento-wide glass-panel sheen-card reveal">
+              <div class="card-top">
+                <span class="card-badge" data-i18n="b1_badge">Built-in Brain &amp; Computer Use</span>
+                <span class="mono card-meta">10 Tools · Local &amp; Remote</span>
+              </div>
+              <h3 data-i18n="b1_title">Local &amp; Cross-Device Computer Control</h3>
+              <p data-i18n="b1_desc">
+                Configure Magpie, OpenAI, OpenRouter, Gemini, DeepSeek, or Ollama as the built-in brain — or let Muse, Hark, and Cue drive desktop tools directly. Control desktops remotely from mobile with E2EE.
+              </p>
+              <div class="chip-cloud">
+                <span class="mini-glass mono">desktop_ui_tree</span>
+                <span class="mini-glass mono">desktop_screenshot</span>
+                <span class="mini-glass mono">desktop_mouse / keyboard</span>
+                <span class="mini-glass mono">desktop_shell</span>
+                <span class="mini-glass mono">desktop_file</span>
+                <span class="mini-glass mono">desktop_send_file</span>
+              </div>
+            </article>
+
+            <article class="bento-card bento-narrow glass-panel sheen-card reveal" style="--delay: 80ms">
+              <div class="card-top">
+                <span class="card-badge" data-i18n="b2_badge">Bidirectional MCP Bridge</span>
+                <span class="mono card-meta">JSON-RPC 2.0</span>
+              </div>
+              <h3 data-i18n="b2_title">Connect Claude Code &amp; External MCP</h3>
+              <p data-i18n="b2_desc">
+                Expose a loopback HTTP MCP Server with Bearer Token auth for Claude Code and Codex, while connecting external Stdio / HTTP MCP servers like Playwright and Filesystem.
+              </p>
+              <div class="code-pill mono">http://127.0.0.1:PORT/mcp</div>
+            </article>
+
+            <article class="bento-card bento-narrow glass-panel sheen-card reveal">
+              <div class="card-top">
+                <span class="card-badge" data-i18n="b3_badge">Cross-Platform Proxy Pool</span>
+                <span class="mono card-meta">Embedded sing-box</span>
+              </div>
+              <h3 data-i18n="b3_title">Embedded sing-box &amp; IP Rotation</h3>
+              <p data-i18n="b3_desc">
+                Native sing-box built into macOS, Windows, iOS, and Android. Supports Clash/Base64 subscriptions, IPv6, bypass-TUN, Resin dynamic IP rotation, and global pre-proxy chaining.
+              </p>
+              <div class="chip-cloud">
+                <span class="mini-glass">HTTP / HTTPS / SOCKS5</span>
+                <span class="mini-glass">IPv6</span>
+                <span class="mini-glass" data-i18n="b3_chip">1-Click Rotate IP</span>
+              </div>
+            </article>
+
+            <article class="bento-card bento-wide glass-panel sheen-card reveal" style="--delay: 80ms">
+              <div class="card-top">
+                <span class="card-badge" data-i18n="b4_badge">Companion &amp; Zero-Knowledge Sync</span>
+                <span class="mono card-meta">WebSocket · WebDAV · IM</span>
+              </div>
+              <h3 data-i18n="b4_title">Browser Extension, IM Channels &amp; Realtime Sync</h3>
+              <p data-i18n="b4_desc">
+                Chrome/Edge sidebar companion with hot-update &amp; page automation, WeChat iLink &amp; QQ Bot remote messaging, LAN QR, Docker / Cloudflare Workers self-hosted sync, WebDAV, and AI Markdown notebook.
+              </p>
+              <div class="chip-cloud">
+                <span class="mini-glass" data-i18n="b4_c1">Chrome / Edge Extension</span>
+                <span class="mini-glass" data-i18n="b4_c2">WeChat iLink &amp; QQ Bot</span>
+                <span class="mini-glass" data-i18n="b4_c3">Docker / CF Workers Sync</span>
+                <span class="mini-glass" data-i18n="b4_c4">AI Global Notebook</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section guide-hub-section" id="guide" aria-labelledby="guide-title">
+        <div class="wrap">
+          <div class="guide-hub-head reveal">
+            <div class="section-head" style="margin-bottom: 0">
+              <p class="kicker" data-i18n="guide_kicker">Features &amp; Illustrated Guide</p>
+              <h2 id="guide-title" data-i18n="guide_title">6 Chapters × 18 Illustrated Walkthroughs</h2>
+            </div>
+            <a class="btn btn-primary" href="./guide.html" data-i18n="guide_open_page">Open Full Illustrated Guide →</a>
+          </div>
+
+          <div class="guide-hub-grid reveal" style="--delay: 80ms">
+            <a class="guide-hub-card glass-panel" href="./guide.html#accounts">
+              <div class="hub-card-top">
+                <span class="step-num mono">01</span>
+                <span class="hub-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3 data-i18n="gt_accounts">Accounts &amp; Cookies</h3>
+              <p data-i18n="hub_c1_desc">Native isolation, ChatGPT Dot OAuth / Xiaodou direct protocol, Cookie import &amp; settings.</p>
+            </a>
+
+            <a class="guide-hub-card glass-panel" href="./guide.html#group">
+              <div class="hub-card-top">
+                <span class="step-num mono">02</span>
+                <span class="hub-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3 data-i18n="gt_group">Group Chat &amp; Cue Roles</h3>
+              <p data-i18n="hub_c2_desc">4 orchestration modes, @channel auto-failover, inline PDF previews &amp; Cue role binding.</p>
+            </a>
+
+            <a class="guide-hub-card glass-panel" href="./guide.html#proxy">
+              <div class="hub-card-top">
+                <span class="step-num mono">03</span>
+                <span class="hub-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3 data-i18n="gt_proxy">Proxy Pool &amp; Exit IPs</h3>
+              <p data-i18n="hub_c3_desc">Embedded sing-box across 4 OSes, 2-hop pre-proxy, Resin IP rotation &amp; Clash Verge script.</p>
+            </a>
+
+            <a class="guide-hub-card glass-panel" href="./guide.html#sync">
+              <div class="hub-card-top">
+                <span class="step-num mono">04</span>
+                <span class="hub-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3 data-i18n="gt_sync">Multi-Device &amp; Mobile</h3>
+              <p data-i18n="hub_c4_desc">LAN QR transfer, encrypted relay, Docker / CF Workers realtime sync, WebDAV &amp; .mam.</p>
+            </a>
+
+            <a class="guide-hub-card glass-panel" href="./guide.html#brain">
+              <div class="hub-card-top">
+                <span class="step-num mono">05</span>
+                <span class="hub-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3 data-i18n="gt_brain">Brain · Control · MCP</h3>
+              <p data-i18n="hub_c5_desc">6 LLM presets, 10 desktop tools + kill switch, E2EE remote control &amp; bidirectional MCP.</p>
+            </a>
+
+            <a class="guide-hub-card glass-panel" href="./guide.html#ecosystem">
+              <div class="hub-card-top">
+                <span class="step-num mono">06</span>
+                <span class="hub-arrow" aria-hidden="true">↗</span>
+              </div>
+              <h3 data-i18n="gt_ecosystem">Extension · IM · Notebook</h3>
+              <p data-i18n="hub_c6_desc">Chrome/Edge sidebar companion with hot-updates, WeChat/QQ channels &amp; AI Markdown notebook.</p>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="section security-section" id="security" aria-labelledby="security-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <p class="kicker" data-i18n="sec_kicker">Security &amp; Privacy</p>
+            <h2 id="security-title" data-i18n="sec_title">Your credentials stay strictly under local control</h2>
+          </div>
+
+          <div class="trust-grid">
+            <article class="trust-card glass-panel reveal">
+              <div class="trust-num mono">01</div>
+              <h3 data-i18n="sec_1_t">OS-Native Isolation</h3>
+              <p data-i18n="sec_1_d">Dedicated UUID WKWebsiteDataStore on macOS/iOS, isolated WebView2 profiles on Windows, and MULTI_PROFILE on Android keep every account strictly separated.</p>
+            </article>
+
+            <article class="trust-card glass-panel reveal" style="--delay: 70ms">
+              <div class="trust-num mono">02</div>
+              <h3 data-i18n="sec_2_t">Zero-Knowledge AES-256-GCM</h3>
+              <p data-i18n="sec_2_d">LAN QR, relay, and self-hosted sync encrypt payloads locally before transit. Encryption keys never reach servers.</p>
+            </article>
+
+            <article class="trust-card glass-panel reveal" style="--delay: 140ms">
+              <div class="trust-num mono">03</div>
+              <h3 data-i18n="sec_3_t">Approvals &amp; Emergency Stop</h3>
+              <p data-i18n="sec_3_d">Built-in blocklists and tiered approval policies protect shell, file writes, payments, and deletions. Press Cmd/Ctrl+Shift+Esc to halt immediately.</p>
+            </article>
+
+            <article class="trust-card glass-panel reveal" style="--delay: 210ms">
+              <div class="trust-num mono">04</div>
+              <h3 data-i18n="sec_4_t">Open Source &amp; Verified</h3>
+              <p data-i18n="sec_4_d">Apache-2.0 licensed with transparent GitHub Actions builds across all four platforms and SHA-256 verified in-app updates.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section download-section" id="download" aria-labelledby="download-title">
+        <div class="wrap">
+          <div class="download-vault glass-panel reveal">
+            <div class="download-head">
+              <div>
+                <p class="kicker" data-i18n="dl_kicker">Get Started</p>
+                <h2 id="download-title" data-i18n="dl_title">Download Multi Account Manager for every platform</h2>
+                <p class="download-sub" data-i18n="dl_sub">In-place upgrades preserve all accounts and sessions. Recommended build is highlighted automatically.</p>
+              </div>
+              <div class="download-links">
+                <a
+                  class="btn btn-glass"
+                  href="https://github.com/xmrr4t/multi-account-manager/releases"
+                  target="_blank"
+                  rel="noreferrer"
+                  data-i18n="dl_releases"
+                >
+                  All Releases →
+                </a>
+              </div>
+            </div>
+
+            <ul class="download-grid">
+              <li class="dl-card glass-subcard" data-os="macos">
+                <div class="dl-card-top">
+                  <span class="dl-ext mono">DMG</span>
+                  <span class="dl-rec-badge" data-i18n="dl_rec">For You</span>
+                </div>
+                <h3>macOS</h3>
+                <p data-i18n="dl_macos_req">macOS 14+ · Apple Silicon &amp; Intel Universal</p>
+                <a
+                  class="btn btn-primary dl-btn"
+                  href="https://github.com/xmrr4t/multi-account-manager/releases/latest/download/multi-account-manager-macos-universal.dmg"
+                  data-i18n="dl_macos_btn"
+                >
+                  Download DMG
+                </a>
+              </li>
+
+              <li class="dl-card glass-subcard" data-os="windows">
+                <div class="dl-card-top">
+                  <span class="dl-ext mono">EXE</span>
+                  <span class="dl-rec-badge" data-i18n="dl_rec">For You</span>
+                </div>
+                <h3>Windows</h3>
+                <p data-i18n="dl_win_req">Windows 10 / 11 · x64 Installer</p>
+                <a
+                  class="btn btn-primary dl-btn"
+                  href="https://github.com/xmrr4t/multi-account-manager/releases/latest/download/multi-account-manager-windows-x64-setup.exe"
+                  data-i18n="dl_win_btn"
+                >
+                  Download Setup
+                </a>
+              </li>
+
+              <li class="dl-card glass-subcard" data-os="android">
+                <div class="dl-card-top">
+                  <span class="dl-ext mono">APK</span>
+                  <span class="dl-rec-badge" data-i18n="dl_rec">For You</span>
+                </div>
+                <h3>Android</h3>
+                <p data-i18n="dl_android_req">Android 7.0+ · Universal APK (sing-box inside)</p>
+                <a
+                  class="btn btn-primary dl-btn"
+                  href="https://github.com/xmrr4t/multi-account-manager/releases/latest/download/multi-account-manager-android-universal-release.apk"
+                  data-i18n="dl_android_btn"
+                >
+                  Download APK
+                </a>
+              </li>
+
+              <li class="dl-card glass-subcard" data-os="ios">
+                <div class="dl-card-top">
+                  <span class="dl-ext mono">IPA</span>
+                  <span class="dl-rec-badge" data-i18n="dl_rec">For You</span>
+                </div>
+                <h3>iOS</h3>
+                <p data-i18n="dl_ios_req">iOS 17+ · Unsigned IPA (sideload, sing-box inside)</p>
+                <a
+                  class="btn btn-primary dl-btn"
+                  href="https://github.com/xmrr4t/multi-account-manager/releases/latest/download/multi-account-manager-ios-unsigned.ipa"
+                  data-i18n="dl_ios_btn"
+                >
+                  Download IPA
+                </a>
+              </li>
+            </ul>
+
+            <div class="ext-bar glass-subcard">
+              <div class="ext-info">
+                <span class="dl-ext mono">ZIP</span>
+                <div>
+                  <strong data-i18n="dl_ext_title">Chrome / Edge Browser Companion</strong>
+                  <p data-i18n="dl_ext_desc">Sidebar multi-account chat &amp; page automation with automatic hot-updates from the desktop app.</p>
+                </div>
+              </div>
+              <div class="ext-actions">
+                <a
+                  class="btn btn-glass"
+                  href="https://github.com/xmrr4t/multi-account-manager/releases/latest/download/multi-account-manager-browser-extension.zip"
+                  data-i18n="dl_ext_btn"
+                >
+                  Download Extension ZIP
+                </a>
+                <a
+                  class="btn btn-glass"
+                  href="https://deploy.workers.cloudflare.com/?url=https://github.com/xmrr4t/multi-account-manager/tree/main/sync-server-cf"
+                  target="_blank"
+                  rel="noreferrer"
+                  data-i18n="dl_cf_btn"
+                >
+                  Deploy CF Sync Worker
+                </a>
+              </div>
+            </div>
+
+            <div class="install-tips">
+              <details class="tip-item glass-subcard">
+                <summary data-i18n="tip_mac_q">macOS says the app is damaged or unverified?</summary>
+                <div class="tip-body">
+                  <p data-i18n="tip_mac_a">Move Multi Account Manager.app into /Applications first, then clear the quarantine attribute since builds are not Apple-notarized:</p>
+                  <div class="copy-cmd">
+                    <code class="mono" id="mac-xattr-cmd">xattr -rd com.apple.quarantine "/Applications/Multi Account Manager.app"</code>
+                    <button class="copy-btn" type="button" data-copy-target="mac-xattr-cmd" data-i18n="copy">Copy</button>
+                  </div>
+                </div>
+              </details>
+
+              <details class="tip-item glass-subcard">
+                <summary data-i18n="tip_win_q">Windows SmartScreen or iOS sideloading notes</summary>
+                <div class="tip-body">
+                  <p data-i18n="tip_win_a">On Windows SmartScreen click More info → Run anyway (WebView2 runtime required, built into Win11). On iOS sideload via Sideloadly / SideStore / AltStore and trust the profile in Settings.</p>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section community-faq-section" id="faq" aria-labelledby="faq-section-title">
+        <div class="wrap">
+          <div class="section-head reveal">
+            <p class="kicker" data-i18n="faq_kicker">FAQ &amp; Community</p>
+            <h2 id="faq-section-title" data-i18n="faq_title">Questions &amp; Community</h2>
+          </div>
+
+          <div class="community-faq-grid">
+            <div class="faq-col reveal">
+              <div class="faq-stack">
+                <details class="faq-item glass-panel" open>
+                  <summary data-i18n="faq_1_q">What accounts does Multi Account Manager use? Is it free?</summary>
+                  <p data-i18n="faq_1_a">Multi Account Manager is 100% free and open source (Apache-2.0). Sign in with your own AI service accounts or API keys; quotas come from your providers.</p>
+                </details>
+
+                <details class="faq-item glass-panel">
+                  <summary data-i18n="faq_2_q">Can I use Computer Use without configuring Built-in Brain?</summary>
+                  <p data-i18n="faq_2_a">Yes. Once enabled, Muse, Hark, and Cue can invoke desktop automation tools directly without requiring an external LLM API key.</p>
+                </details>
+
+                <details class="faq-item glass-panel">
+                  <summary data-i18n="faq_3_q">Does mobile support per-account proxies too?</summary>
+                  <p data-i18n="faq_3_a">Yes. Both iOS and Android embed native sing-box for Clash/Base64 subscriptions, per-account nodes, and HTTP / HTTPS / SOCKS5 proxies.</p>
+                </details>
+
+                <details class="faq-item glass-panel">
+                  <summary data-i18n="faq_4_q">How do I self-host zero-knowledge realtime sync?</summary>
+                  <p data-i18n="faq_4_a">Run ghcr.io/xmrr4t/multi-account-manager-sync:latest via Docker or click Deploy CF Sync Worker above. LAN QR and WebDAV are also built in.</p>
+                </details>
+
+                <details class="faq-item glass-panel">
+                  <summary data-i18n="faq_5_q">Where can I report bugs or request new platforms?</summary>
+                  <p data-i18n="faq_5_a">Join the community groups on the right or open an issue on GitHub with your version, OS, and repro steps.</p>
+                </details>
+              </div>
+            </div>
+
+            <aside class="community-col reveal" style="--delay: 80ms" aria-labelledby="community-title">
+              <div class="community-card glass-panel">
+                <div class="community-card-head">
+                  <h3 id="community-title" data-i18n="comm_title">Community</h3>
+                  <span class="community-pill mono">Open Source</span>
+                </div>
+                <p class="community-desc" data-i18n="comm_desc">Feedback · Platform requests · Multi-account workflows</p>
+
+                <a class="x-spotlight" href="#">
+                  <span class="x-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                    </svg>
+                  </span>
+                  <span class="x-meta">
+                    <strong>X · <span class="mono">@xadmhm</span></strong>
+                    <small data-i18n="comm_x_desc">Follow updates, release previews &amp; tips</small>
+                  </span>
+                  <span class="x-arrow" aria-hidden="true">↗</span>
+                </a>
+
+                <div class="group-rows">
+                  <div class="group-row glass-subcard">
+                    <div class="group-row-info">
+                      <strong data-i18n="comm_qq2">QQ Group 2</strong>
+                      <button class="qq-copy mono" type="button" data-copy-text="1130656944" title="Click to copy group ID">
+                        1130656944
+                      </button>
+                    </div>
+                    <button class="qr-toggle-btn" type="button" data-qr-toggle="qq2" aria-expanded="false" data-i18n="comm_show_qr">
+                      Show QR
+                    </button>
+                  </div>
+
+                  <div class="group-row glass-subcard">
+                    <div class="group-row-info">
+                      <strong data-i18n="comm_wechat2">WeChat Group 2</strong>
+                      <small data-i18n="comm_wechat2_tip">Scan to join Group 2</small>
+                    </div>
+                    <button class="qr-toggle-btn" type="button" data-qr-toggle="wechat2" aria-expanded="false" data-i18n="comm_show_qr">
+                      Show QR
+                    </button>
+                  </div>
+
+                  <div class="group-row glass-subcard">
+                    <div class="group-row-info">
+                      <strong data-i18n="comm_qq">QQ Group 1</strong>
+                      <button class="qq-copy mono" type="button" data-copy-text="1134249277" title="Click to copy group ID">
+                        1134249277
+                      </button>
+                    </div>
+                    <button class="qr-toggle-btn" type="button" data-qr-toggle="qq" aria-expanded="false" data-i18n="comm_show_qr">
+                      Show QR
+                    </button>
+                  </div>
+
+                  <div class="group-row glass-subcard">
+                    <div class="group-row-info">
+                      <strong data-i18n="comm_wechat">WeChat Group 1</strong>
+                      <small data-i18n="comm_wechat_tip">Scan to add &amp; join</small>
+                    </div>
+                    <button class="qr-toggle-btn" type="button" data-qr-toggle="wechat" aria-expanded="false" data-i18n="comm_show_qr">
+                      Show QR
+                    </button>
+                  </div>
+                </div>
+
+                <div class="qr-drawer glass-subcard" id="qr-drawer" hidden>
+                  <div class="qr-drawer-head">
+                    <strong id="qr-drawer-title"></strong>
+                    <button class="qr-close-btn" id="qr-drawer-close" type="button" aria-label="Close QR code">×</button>
+                  </div>
+                  <img id="qr-drawer-img" src="" width="200" height="200" alt="" />
+                </div>
+
+                <div class="community-links">
+                  <a class="btn btn-glass" href="#">Telegram</a>
+                  <a class="btn btn-glass" href="https://github.com/xmrr4t/multi-account-manager/discussions" target="_blank" rel="noreferrer">Discussions</a>
+                  <a class="btn btn-glass" href="https://linux.do/" target="_blank" rel="noreferrer">LINUX DO</a>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <div class="footer-glass glass-panel">
+          <a class="brand" href="./" aria-label="Multi Account Manager Home">
+            <img src="./assets/app-logo.svg" width="26" height="26" alt="" />
+            <span class="brand-name" data-i18n="brand">Multi Account Manager</span>
+            <span class="footer-sub" data-i18n="footer_sub">Multi Account Manager</span>
+          </a>
+
+          <nav aria-label="Footer links">
+            <a href="https://github.com/xmrr4t/multi-account-manager" target="_blank" rel="noreferrer">GitHub</a>
+            <a href="#">X</a>
+            <a href="https://github.com/xmrr4t/multi-account-manager/releases" target="_blank" rel="noreferrer" data-i18n="footer_releases">Releases</a>
+            <a href="https://github.com/xmrr4t/multi-account-manager/issues" target="_blank" rel="noreferrer" data-i18n="footer_issues">Issues</a>
+            <a href="https://github.com/xmrr4t/multi-account-manager/blob/main/LICENSE" target="_blank" rel="noreferrer">Apache-2.0</a>
+          </nav>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <link rel="icon" type="image/svg+xml" href="/logos/app-logo.svg" />
+    <title>Multi Account Manager</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: #f5f7fb;
+        color: #0f172a;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        html, body {
+          background: #11151d;
+          color: #e6ecf5;
+        }
+      }
+      .mam-boot-shell {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 24px;
+        box-sizing: border-box;
+        text-align: center;
+      }
+      .mam-boot-spinner {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        border: 3px solid rgba(59, 130, 246, 0.25);
+        border-top-color: #3b82f6;
+        animation: mamSpin 0.8s linear infinite;
+      }
+      @keyframes mamSpin {
+        to { transform: rotate(360deg); }
+      }
+      .mam-boot-err {
+        max-width: 480px;
+        width: 100%;
+        background: rgba(239, 68, 68, 0.08);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        border-radius: 12px;
+        padding: 16px;
+        text-align: left;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .mam-boot-btn {
+        margin-top: 12px;
+        padding: 8px 16px;
+        border: none;
+        border-radius: 8px;
+        background: #3b82f6;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="mam-boot-shell" class="mam-boot-shell">
+        <div class="mam-boot-spinner" aria-hidden="true"></div>
+        <div style="font-size:13px;opacity:0.75;">Loading Multi Account Manager… / Memuat Multi Account Manager…</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        window.__mamAppMounted = false;
+        var bootErrors = [];
+        function showFallback(reason) {
+          if (window.__mamAppMounted) return;
+          var shell = document.getElementById("mam-boot-shell");
+          if (!shell) return;
+          var ua = (navigator && navigator.userAgent) ? navigator.userAgent : "";
+          var msg = [reason || "Initialization timed out / Inisialisasi awal melebihi batas waktu", bootErrors.join("\n"), ua ? ("UA: " + ua) : ""]
+            .filter(Boolean)
+            .join("\n\n");
+          shell.innerHTML = "";
+          var box = document.createElement("div");
+          box.className = "mam-boot-err";
+          var title = document.createElement("div");
+          title.style.fontWeight = "700";
+          title.style.marginBottom = "8px";
+          title.textContent = "Page Failed to Render / Halaman Gagal Dimuat";
+          var pre = document.createElement("pre");
+          pre.style.margin = "0";
+          pre.style.whiteSpace = "pre-wrap";
+          pre.style.wordBreak = "break-word";
+          pre.style.fontSize = "11.5px";
+          pre.textContent = msg;
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mam-boot-btn";
+          btn.textContent = "Reload / Muat Ulang";
+          btn.onclick = function () { location.reload(); };
+          box.appendChild(title);
+          box.appendChild(pre);
+          box.appendChild(btn);
+          shell.appendChild(box);
+        }
+        window.addEventListener("error", function (ev) {
+          if (window.__mamAppMounted) return;
+          var text = (ev && ev.message) ? ev.message : "Script error";
+          bootErrors.push(text);
+          showFallback("Script startup error / Kesalahan saat memulai skrip");
+        });
+        window.addEventListener("unhandledrejection", function (ev) {
+          if (window.__mamAppMounted) return;
+          var r = ev && ev.reason;
+          bootErrors.push(r && r.message ? r.message : String(r || "Promise rejected"));
+        });
+        window.setTimeout(function () {
+          showFallback("Initialization took over 12s; the system WebView may be suspended or outdated. / Inisialisasi melebihi 12 detik; WebView sistem mungkin ditangguhkan atau sudah usang.");
+        }, 12000);
+      })();
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

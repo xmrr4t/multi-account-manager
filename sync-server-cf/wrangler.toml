@@ -1,0 +1,29 @@
+name = "multi-account-manager-sync"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Dapat mengikat domain khusus sesuai kebutuhan (disarankan):
+# routes = [
+#   { pattern = "sync.example.com", custom_domain = true }
+# ]
+
+[vars]
+# Mode pendaftaran:
+# - first_only: Menutup pendaftaran publik secara otomatis setelah akun pertama terdaftar (disarankan untuk penggunaan pribadi)
+# - true: Pendaftaran terbuka (dapat dibatasi bersama INVITE_CODE)
+# - false: Menutup pendaftaran sepenuhnya
+ALLOW_REGISTER = "first_only"
+MAX_SNAPSHOT_BYTES = "16777216"
+MAX_BLOB_BYTES = "20971520"
+# Disarankan mengatur kode undangan dengan `npx wrangler secret put INVITE_CODE` (berlaku saat ALLOW_REGISTER = "true")
+# Pembaruan cepat Site Adapters jarak jauh (opsional):
+# - `npx wrangler secret put ADAPTER_ADMIN_TOKEN`   Token administrator yang diperlukan untuk menerbitkan PUT /v1/adapters/latest
+# - `npx wrangler secret put ADAPTER_PUBLIC_KEY_B64` Kunci publik Ed25519 untuk verifikasi ulang tanda tangan di sisi server (harus sama dengan ADAPTER_PUBLIC_KEY_B64 di klien)
+
+[[durable_objects.bindings]]
+name = "SYNC_HUB"
+class_name = "SyncHubDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncHubDO"]

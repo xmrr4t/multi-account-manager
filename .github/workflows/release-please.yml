@@ -1,0 +1,117 @@
+name: Release Please
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: Create Release PR / GitHub Release
+    runs-on: ubuntu-24.04
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Prefix release heading with "v"
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile
+
+          tag = os.environ["RELEASE_TAG"]
+          ver = os.environ["RELEASE_VERSION"].lstrip("vV")
+          body = subprocess.check_output(
+              ["gh", "release", "view", tag, "--json", "body", "-q", ".body"],
+              text=True,
+          )
+          escaped = re.escape(ver)
+          updated = re.sub(
+              rf"^(#+\s+\[){escaped}(\]\()",
+              rf"\1v{ver}\2",
+              body,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if updated == body:
+              updated = re.sub(
+                  rf"^(#+\s+){escaped}(\s+\()",
+                  rf"\1v{ver}\2",
+                  body,
+                  count=1,
+                  flags=re.MULTILINE,
+              )
+          if updated != body:
+              with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as f:
+                  f.write(updated)
+                  notes_path = f.name
+              subprocess.check_call(["gh", "release", "edit", tag, "--notes-file", notes_path])
+              os.remove(notes_path)
+          PY
+
+      - uses: actions/checkout@v7
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        with:
+          ref: main
+
+      - name: Prefix CHANGELOG.md headings with "v"
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+
+          p = pathlib.Path("CHANGELOG.md")
+          if not p.exists():
+              raise SystemExit(0)
+          content = p.read_text(encoding="utf-8")
+          updated = re.sub(
+              r"^(#+\s+\[)(\d+\.\d+\.\d+(?:-[^\]]+)?)(\]\()",
+              r"\1v\2\3",
+              content,
+              flags=re.MULTILINE,
+          )
+          updated = re.sub(
+              r"^(#+\s+)(\d+\.\d+\.\d+(?:-[^\s(]+)?)(\s+\()",
+              r"\1v\2\3",
+              updated,
+              flags=re.MULTILINE,
+          )
+          if updated != content:
+              p.write_text(updated, encoding="utf-8")
+          PY
+          if ! git diff --quiet CHANGELOG.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add CHANGELOG.md
+            git commit -m "chore(release): prefix CHANGELOG headings with v [skip ci]"
+            git push origin HEAD:main
+          fi
+
+  build-and-publish:
+    name: Build & Upload Release Assets
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      release_tag: ${{ needs.release-please.outputs.tag_name }}
+      android_variant: release
+      publish_release: true
+    secrets: inherit
