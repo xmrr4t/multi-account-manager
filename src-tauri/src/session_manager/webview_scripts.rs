@@ -310,9 +310,9 @@ pub(super) const BACKGROUND_RAF_INIT_JS: &str = r#"(() => {
 pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__mamAutoApproveWatcher) {
         window.__mamAutoApproveWatcher = true;
         const ACCOUNT_SAFETY_RE = /hapus\s+akun|keluar(?:\s+dari\s+akun)?|konfirmasi\s+keluar|nonaktifkan(?:\s+akun)?|blokir\s+permanen|konfirmasi\s+pembayaran|pembayaran|bayar|beli\s+sekarang|pembelian|konfirmasi\s+langganan|berlangganan|isi\s+ulang|transfer\s+dana|ubah\s+email|hapus\s+permanen|delete\s+(?:my\s+)?account|logout|log\s+out|sign\s+out|payment|purchase|billing|checkout|subscribe|charge|transfer\s+money|deactivate(?:\s+account)?|reset\s+account/i;
-        const DESTRUCTIVE_BTN_RE = /hapus|buang|kosongkan|bersihkan|atur\s+ulang|musnahkan|format|keluar|bayar|pembayaran|beli|putuskan|cabut|delete|remove|clear|reset|destroy|drop|erase|wipe|logout|sign\s+out|pay|purchase|disconnect|revoke/i;
-        const MODAL_DESTRUCTIVE_RE = /hapus|buang|kosongkan|bersihkan|atur\s+ulang|putuskan|cabut|musnahkan|format|delete|remove|clear\s+(?:all|chat|history|data)|reset|disconnect|revoke|destroy|erase|wipe/i;
-        const DESTRUCTIVE_CMD_RE = /\brm\s+-[a-z]*r[a-z]*f|\bdrop\s+(?:table|database)\b|\btruncate\s+table\b|\bmkfs\b|\bformat\s+[a-z]:|hapus\s+semua|hapus\s+permanen|kosongkan\s+semua|atur\s+ulang\s+sandi|ubah\s+(?:kata\s+)?sandi/i;
+        const DESTRUCTIVE_BTN_RE = /hapus|buang|kosongkan|bersihkan|atur\s+ulang|musnahkan|keluar|bayar|pembayaran|beli|putuskan|cabut|\b(?:delete|remove|clear|reset|destroy|drop|erase|wipe|format|logout|log\s+out|sign\s+out|pay|purchase|disconnect|revoke)\b/i;
+        const MODAL_DESTRUCTIVE_RE = /hapus|buang|kosongkan|bersihkan|atur\s+ulang|putuskan|cabut|musnahkan|\b(?:delete|remove|clear\s+(?:all|chat|history|data)|reset|disconnect|revoke|destroy|erase|wipe|format)\b/i;
+        const DESTRUCTIVE_CMD_RE = /\brm\s+-[a-z]*r[a-z]*f|\bdrop\s+(?:table|database)\b|\btruncate\s+table\b|\bmkfs\b|\bformat\s+[a-z]:|hapus\s+semua|hapus\s+permanen|kosongkan\s+semua|atur\s+ulang\s+sandi|ubah\s+(?:kata\s+)?sandi|delete\s+all|permanently\s+delete|reset\s+password|change\s+password/i;
         window.__mamIsDangerText = (s) => ACCOUNT_SAFETY_RE.test(String(s || ''));
         const isDangerText = (txt, isButtonLabel, isDialogScope) => {
           const s = String(txt || '');
@@ -326,7 +326,7 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             const extra = String(window.__mamMuseExtraDanger || '');
             if (extra) {
               const lower = s.toLowerCase();
-              const kws = extra.split(/[,\n]+/).map((w) => w.trim()).filter(Boolean);
+              const kws = extra.split(/[,;\n\r]+/).map((w) => w.trim()).filter(Boolean);
               if (kws.some((w) => lower.includes(w.toLowerCase()))) return true;
             }
           }
@@ -337,18 +337,42 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         const AUTH_PAGE_PATH_RE = /\/(?:login|signin|sign-in|oauth|checkpoint|two_factor|two-factor|2fa|authenticator|verify|sso)\b/i;
         const EMPTY_PANEL_RE = /belum\s+ada\s+(?:riwayat\s+)?persetujuan|tidak\s+ada\s+persetujuan(?:\s+tertunda)?|riwayat\s+persetujuan|no\s+approvals?|approval\s+history/i;
         const WEAK_APPROVE_BTN_RE = /^(?:setujui|percaya|setuju|konfirmasi|jalankan|eksekusi|terima|approve|trust|accept|confirm|run)$/i;
-        const ALWAYS_APPROVE_BTN_RE = /^(?:(?:selalu|permanen)\s+(?:izinkan|setujui|terima|percayai|jalankan)(?:\s+[\w\s'-]{1,24})?|(?:izinkan|setujui|terima)\s+(?:selalu|selamanya|permanen|semua)(?:\s+[\w\s'-]{1,24})?|jangan\s+tanya\s+lagi|ingat\s+pilihan\s+ini|always\s+(?:allow|approve|accept|permit|grant|trust|run)(?:\s+[\w\s'-]{1,24})?|(?:allow|approve|accept|permit|grant)\s+(?:always|forever|permanently|all)(?:\s+[\w\s'-]{1,24})?|permanently\s+(?:allow|approve)|trust\s+always|remember\s+this(?:\s+choice)?)$/i;
+        const ALWAYS_APPROVE_BTN_RE = /^(?:(?:selalu|permanen)\s+(?:izinkan|setujui|terima|percayai|jalankan)|(?:izinkan|setujui|terima)\s+(?:selalu|selamanya|permanen|semua)|jangan\s+tanya\s+lagi|ingat\s+pilihan\s+ini|always\s+(?:allow|approve|accept|permit|grant|trust|run)|(?:allow|approve|accept|permit|grant)\s+(?:always|forever|permanently|all)|permanently\s+(?:allow|approve)|trust\s+always|remember\s+this(?:\s+choice)?|don['’]t\s+ask\s+again)/i;
         const SESSION_APPROVE_BTN_RE = /^(?:izinkan\s+(?:untuk\s+|di\s+)?(?:sesi|obrolan|percakapan)\s+ini|allow\s+(?:for\s+)?(?:this\s+)?(?:session|chat|conversation)|allow\s+in\s+this\s+(?:chat|session|conversation))$/i;
         const SINGLE_APPROVE_BTN_RE = /^(?:(?:hanya\s+)?(?:izinkan|setujui)\s+(?:sekali|kali\s+ini|saat\s+ini)|izinkan(?!\s+(?:selalu|semua|selamanya|permanen))(?:\s+(?:sekali|kali\s+ini|saat\s+ini|akses|unggah|unduh|jalankan|gunakan|perintah|alat|[\w'-]+))?|setujui(?!\s+(?:selalu|semua))(?:\s+(?:sekali|kali\s+ini))?|setuju(?:\s+dan\s+lanjutkan)?|konfirmasi(?:\s+(?:izin|lanjutkan))?|lanjutkan|jalankan|eksekusi|terima|allow(?!\s+(?:always|all|forever|permanently))(?:\s+(?:once|this\s+time|current|this\s+\w+|access|upload|download|run|execute|use|command|tool))?|approve(?!\s+(?:always|all))(?:\s+(?:once|this\s+\w+))?|authorize|grant|accept(?:\s+once)?|run(?:\s+(?:once|command|tool))?)$/i;
         const APPROVE_BTN_RE = /^(?:(?:(?:selalu|permanen|hanya)\s+)?(?:izinkan|setujui|otorisasi|berikan\s+izin|terima|percaya|percayai|konfirmasi|jalankan|eksekusi|lanjutkan|setuju|ingat)(?:\s+[\w\s'.:()/,-]{1,42})?|jangan\s+tanya\s+lagi|(?:(?:always|permanently)\s+)?(?:allow|approve|authorize|grant|permit|accept|trust|confirm|run|remember)(?:\s+[\w\s'.:()/,-]{1,42})?)$/i;
-        const STRONG_REJECT_BTN_RE = /^(?:(?:tolak|jangan\s+izinkan|tidak\s+izinkan|tidak\s+setuju|tolak\s+selalu|tolak\s+permanen)(?:\s+[\w\s'-]{1,20})?|(?:deny|decline|reject|don't allow|do not allow|refuse)(?:\s+[\w\s'-]{1,20})?)$/i;
-        const REJECT_BTN_RE = /^(?:(?:tolak|jangan\s+izinkan|tidak\s+izinkan|tidak\s+setuju|lewati)(?:\s+[\w\s'-]{1,20})?|batal|batalkan|jangan\s+sekarang|nanti\s+saja|(?:deny|decline|reject|don't allow|do not allow|refuse|skip|dismiss)(?:\s+[\w\s'-]{1,20})?|cancel|block|never|not now)$/i;
+        const STRONG_REJECT_BTN_RE = /^(?:(?:tolak|jangan\s+izinkan|tidak\s+izinkan|tidak\s+setuju|tolak\s+selalu|tolak\s+permanen)(?:\s+[\w\s'-]{1,20})?|(?:deny|decline|reject|don['’]t allow|do not allow|don['’]t send|refuse)(?:\s+[\w\s'-]{1,20})?)$/i;
+        const REJECT_BTN_RE = /^(?:(?:tolak|jangan\s+izinkan|tidak\s+izinkan|tidak\s+setuju|lewati)(?:\s+[\w\s'-]{1,20})?|batal|batalkan|jangan\s+sekarang|nanti\s+saja|(?:deny|decline|reject|don['’]t allow|do not allow|don['’]t send|refuse|skip|dismiss)(?:\s+[\w\s'-]{1,20})?|cancel|block|never|not now)$/i;
+        const REAL_DIALOG_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog';
+        const MUSE_CARD_SEL = '[data-testid="hatch-inline-approval-card"]:not([data-hatch-background-approval-surface="true"])';
+        const MUSE_BG_SURFACE_SEL = '[data-hatch-background-approval-surface="true"]';
+        const MUSE_SUB_ITEM_SEL = '[role="button"][aria-expanded]';
+        const MUSE_PRIMARY_SEL = '[data-hatch-approval-primary-action="true"]';
+        const MENU_TRIGGER_SEL = '[aria-haspopup="menu"]';
         const MODAL_BOX_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="approve" i], [class*="authorize" i], [class*="consent" i], [class*="confirm" i], [data-testid*="approv" i], [data-testid*="permiss" i]';
         const clickedAt = new WeakMap();
         const clickCounts = new WeakMap();
+        const menuTriedAt = new WeakMap();
+        const menuOpenInFlight = new Set();
         const getBtnQuickLabel = (b) => ((b.textContent || b.getAttribute('aria-label') || b.getAttribute('title') || '') + '').replace(/\s+/g, ' ').trim();
         const getBtnLabel = (b) => ((b.innerText || b.textContent || b.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
         const isBtnDisabled = (b) => Boolean(b.disabled) || (b.getAttribute && b.getAttribute('aria-disabled') === 'true');
+        const isAlwaysApproveBtnLabel = (lbl) => {
+          const s = String(lbl || '').trim();
+          if (!s || REJECT_BTN_RE.test(s)) return false;
+          if (ALWAYS_APPROVE_BTN_RE.test(s)) return true;
+          return /\b(?:selalu|selamanya|permanen|always|forever|permanent)\b/i.test(s)
+            && /\b(?:izinkan|setujui|terima|percayai|jalankan|allow|approve|accept|permit|grant|trust|run)\b/i.test(s);
+        };
+        const isApproveBtnLabel = (lbl) => {
+          const s = String(lbl || '').trim();
+          if (!s || REJECT_BTN_RE.test(s)) return false;
+          return isAlwaysApproveBtnLabel(s) || SESSION_APPROVE_BTN_RE.test(s) || SINGLE_APPROVE_BTN_RE.test(s) || APPROVE_BTN_RE.test(s);
+        };
+        const isRealDialogEl = (el) => Boolean(
+          el && ((typeof el.matches === 'function' && el.matches(REAL_DIALOG_SEL)) || (el.closest && el.closest(REAL_DIALOG_SEL)))
+        );
+        const isMenuTrigger = (b) => Boolean(b && typeof b.matches === 'function' && b.matches(MENU_TRIGGER_SEL));
         const isElVisible = (el) => {
           if (!el || !el.isConnected || el.hidden || (el.getAttribute && el.getAttribute('aria-hidden') === 'true')) return false;
           if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return false;
@@ -382,6 +406,16 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
           if (b.closest && b.closest('nav, aside, header, [role="tablist"], [data-hatch-status-panel-card], [data-dh-pill], [data-dh-desktop-card]')) return false;
           if (!inDialogScope && b.closest && b.closest('footer, pre, code, [contenteditable], form')) return false;
           return isElVisible(b);
+        };
+        const findMenuTrigger = (root) => {
+          if (!root || !root.querySelectorAll) return null;
+          const triggers = Array.from(root.querySelectorAll(MENU_TRIGGER_SEL));
+          for (const tr of triggers) {
+            if (isBtnDisabled(tr) || !isElVisible(tr)) continue;
+            if (tr.closest && tr.closest('nav, aside, header, [role="tablist"], [data-hatch-status-panel-card]')) continue;
+            return tr;
+          }
+          return null;
         };
         const collectButtons = (root, depth = 0) => {
           const out = [];
@@ -422,18 +456,14 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             ? window.__mamMusePreferAlways === true
             : true;
           if (preferAlways) {
-            filtered.filter((x) => ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
-            filtered.filter((x) => {
-              const l = getBtnLabel(x);
-              return /selalu|selamanya|permanen|always|forever|permanent/i.test(l) && !REJECT_BTN_RE.test(l);
-            }).forEach(pushUnique);
+            filtered.filter((x) => isAlwaysApproveBtnLabel(getBtnLabel(x))).forEach(pushUnique);
             filtered.filter((x) => SESSION_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
             filtered.filter((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
             filtered.forEach(pushUnique);
           } else {
-            filtered.filter((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x)) && !ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
+            filtered.filter((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x)) && !isAlwaysApproveBtnLabel(getBtnLabel(x))).forEach(pushUnique);
             filtered.filter((x) => SESSION_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
-            filtered.filter((x) => !ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
+            filtered.filter((x) => !isAlwaysApproveBtnLabel(getBtnLabel(x))).forEach(pushUnique);
             filtered.forEach(pushUnique);
           }
           const fresh = ordered.find((x) => (clickCounts.get(x) || 0) < 2);
@@ -448,31 +478,85 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             if (AUTH_PAGE_HOST_RE.test(host) || AUTH_PAGE_PATH_RE.test(path)) {
               return targets;
             }
-            const scopes = Array.from(document.querySelectorAll(MODAL_BOX_SEL)).filter((el) => isElVisible(el));
-            for (const box of scopes) {
+            const isMuse = window.__mamIsMuse === true;
+            const preferAlways = isMuse ? window.__mamMusePreferAlways === true : true;
+            if (isMuse) {
+              const museCards = Array.from(document.querySelectorAll(MUSE_CARD_SEL)).filter((el) => isElVisible(el));
+              for (const card of museCards) {
+                const subItems = Array.from(card.querySelectorAll(MUSE_SUB_ITEM_SEL))
+                  .filter((item) => item.querySelector(MUSE_PRIMARY_SEL) && isElVisible(item));
+                const cardScopes = subItems.length ? subItems : [card];
+                const cardTxt = (card.textContent || '').trim();
+                if (!cardTxt || cardTxt.length > 6000 || EMPTY_PANEL_RE.test(cardTxt)) continue;
+                for (const scope of cardScopes) {
+                  if (seenBoxes.has(scope)) continue;
+                  const isRealDialog = isRealDialogEl(scope);
+                  if (isDangerText(cardTxt, false, isRealDialog)) continue;
+                  const menuTrigger = findMenuTrigger(scope);
+                  const boxBtns = collectButtons(scope).filter((x) => !isMenuTrigger(x) && getBtnQuickLabel(x) && isActionableBtn(x, true));
+                  if (boxBtns.length === 0 && !menuTrigger) continue;
+                  const hasStrongReject = boxBtns.some((x) => STRONG_REJECT_BTN_RE.test(getBtnLabel(x)));
+                  const approveBtns = boxBtns.filter((x) => {
+                    const xLbl = getBtnLabel(x);
+                    const isPrimary = typeof x.matches === 'function' && x.matches(MUSE_PRIMARY_SEL);
+                    return (isApproveBtnLabel(xLbl) || (isPrimary && Boolean(xLbl)))
+                      && !REJECT_BTN_RE.test(xLbl)
+                      && !isDangerText(xLbl, true, isRealDialog);
+                  });
+                  if (approveBtns.length === 0 && !menuTrigger) continue;
+                  const picked = pickPreferredApproveBtn(approveBtns, hasStrongReject, isRealDialog);
+                  const hasVisibleAlways = approveBtns.some((x) => isAlwaysApproveBtnLabel(getBtnLabel(x)));
+                  if (picked || (preferAlways && menuTrigger)) {
+                    seenBoxes.add(scope);
+                    if (cardScopes.length === 1) seenBoxes.add(card);
+                    targets.push({
+                      box: scope,
+                      button: picked,
+                      menuTrigger: preferAlways && !hasVisibleAlways ? menuTrigger : null,
+                      text: cardTxt,
+                      isDialog: isRealDialog,
+                    });
+                  }
+                }
+              }
+            }
+            const visibleDialogs = Array.from(document.querySelectorAll(MODAL_BOX_SEL)).filter((el) => isElVisible(el));
+            for (const box of visibleDialogs) {
               if (seenBoxes.has(box)) continue;
+              if (box.matches && box.matches(MUSE_BG_SURFACE_SEL)) continue;
+              if (isMuse && box.closest && box.closest(MUSE_CARD_SEL)) continue;
               if (!document.hidden) {
                 const r = box.getBoundingClientRect();
                 if (r.width < 80 || r.height < 32) continue;
               }
+              const isRealDialog = isRealDialogEl(box);
               const txt = (box.textContent || '').trim();
-              if (!txt || txt.length > 5000 || !PROMPT_RE.test(txt) || EMPTY_PANEL_RE.test(txt) || isDangerText(txt, false, true)) continue;
-              const boxBtns = collectButtons(box).filter((x) => getBtnQuickLabel(x) && isActionableBtn(x, true));
+              if (!txt || txt.length > 5000 || !PROMPT_RE.test(txt) || EMPTY_PANEL_RE.test(txt) || isDangerText(txt, false, isRealDialog)) continue;
+              const menuTrigger = isMuse ? findMenuTrigger(box) : null;
+              const boxBtns = collectButtons(box).filter((x) => !isMenuTrigger(x) && getBtnQuickLabel(x) && isActionableBtn(x, true));
               if (boxBtns.length === 0 || boxBtns.length > 16) continue;
               const hasReject = boxBtns.some((x) => REJECT_BTN_RE.test(getBtnLabel(x)));
               const hasStrongReject = boxBtns.some((x) => STRONG_REJECT_BTN_RE.test(getBtnLabel(x)));
+              if (!isRealDialog && !hasReject) continue;
               const approveBtns = boxBtns.filter((x) => {
                 const xLbl = getBtnLabel(x);
-                return APPROVE_BTN_RE.test(xLbl) && !REJECT_BTN_RE.test(xLbl) && !isDangerText(xLbl, true, true);
+                return isApproveBtnLabel(xLbl) && !isDangerText(xLbl, true, isRealDialog);
               });
               if (approveBtns.length === 0) continue;
               const allWeak = approveBtns.every((x) => WEAK_APPROVE_BTN_RE.test(getBtnLabel(x)));
               if (allWeak && !hasStrongReject) continue;
               if (!hasReject && txt.length > 2200) continue;
-              const picked = pickPreferredApproveBtn(approveBtns, hasStrongReject, true);
+              const picked = pickPreferredApproveBtn(approveBtns, hasStrongReject, isRealDialog);
+              const hasVisibleAlways = approveBtns.some((x) => isAlwaysApproveBtnLabel(getBtnLabel(x)));
               if (picked) {
                 seenBoxes.add(box);
-                targets.push({ box, button: picked, text: txt });
+                targets.push({
+                  box,
+                  button: picked,
+                  menuTrigger: isMuse && preferAlways && !hasVisibleAlways ? menuTrigger : null,
+                  text: txt,
+                  isDialog: isRealDialog,
+                });
               }
             }
             const seenBtns = new Set();
@@ -485,12 +569,14 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             }
             for (let idx = allBtns.length - 1; idx >= 0; idx--) {
               const b = allBtns[idx];
-              if (isBtnDisabled(b)) continue;
+              if (isBtnDisabled(b) || isMenuTrigger(b)) continue;
+              if (b.closest && b.closest(MUSE_BG_SURFACE_SEL)) continue;
+              if (isMuse && b.closest && b.closest(MUSE_CARD_SEL)) continue;
               const quickLbl = getBtnQuickLabel(b);
-              if (!quickLbl || quickLbl.length > 48 || !APPROVE_BTN_RE.test(quickLbl) || REJECT_BTN_RE.test(quickLbl) || isDangerText(quickLbl, true, false)) continue;
+              if (!quickLbl || quickLbl.length > 120 || !isApproveBtnLabel(quickLbl) || isDangerText(quickLbl, true, false)) continue;
               if (!isActionableBtn(b, false)) continue;
               const lbl = getBtnLabel(b);
-              if (!APPROVE_BTN_RE.test(lbl) || REJECT_BTN_RE.test(lbl) || isDangerText(lbl, true, false)) continue;
+              if (!isApproveBtnLabel(lbl) || isDangerText(lbl, true, false)) continue;
               let cur = b.parentElement;
               let bestFallback = null;
               let bestModal = null;
@@ -498,12 +584,15 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                 if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE' || cur.tagName === 'HEADER') break;
                 let isModal = false;
                 try { isModal = typeof cur.matches === 'function' && cur.matches(MODAL_BOX_SEL); } catch (_) {}
+                const isRealDialog = isRealDialogEl(cur);
                 const txt = (cur.textContent || '').trim();
                 if (txt.length > 6000) break;
                 const isWeak = WEAK_APPROVE_BTN_RE.test(lbl);
-                const strictScope = isModal || isWeak;
+                const strictScope = isRealDialog || isWeak;
                 if (txt.length >= 4 && !isDangerText(txt, false, strictScope) && !EMPTY_PANEL_RE.test(txt)) {
+                  const menuTrigger = isMuse ? findMenuTrigger(cur) : null;
                   const boxBtns = collectButtons(cur).filter((x) => {
+                    if (isMenuTrigger(x)) return false;
                     const q = getBtnQuickLabel(x);
                     return q && isActionableBtn(x, isModal);
                   });
@@ -512,18 +601,36 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                     const hasStrongReject = boxBtns.some((x) => STRONG_REJECT_BTN_RE.test(getBtnLabel(x)));
                     const approveBtns = boxBtns.filter((x) => {
                       const xLbl = getBtnLabel(x);
-                      return APPROVE_BTN_RE.test(xLbl) && !REJECT_BTN_RE.test(xLbl) && !isDangerText(xLbl, true, strictScope);
+                      return isApproveBtnLabel(xLbl) && !isDangerText(xLbl, true, strictScope);
                     });
+                    const hasVisibleAlways = approveBtns.some((x) => isAlwaysApproveBtnLabel(getBtnLabel(x)));
                     const allWeak = approveBtns.length > 0 && approveBtns.every((x) => WEAK_APPROVE_BTN_RE.test(getBtnLabel(x)));
                     const promptMatched = PROMPT_RE.test(txt);
                     const contextOk = allWeak
                       ? (hasStrongReject && promptMatched)
-                      : (hasReject && promptMatched) || (isModal && promptMatched) || (promptMatched && txt.length < 1800 && !isWeak);
+                      : (hasReject && promptMatched) || (isRealDialog && promptMatched) || (promptMatched && txt.length < 1800 && !isWeak);
                     if (approveBtns.length > 0 && contextOk) {
-                      const cand = { box: cur, approveBtns, text: txt, hasStrongReject, strictScope };
-                      if (isModal) {
+                      const cand = {
+                        box: cur,
+                        approveBtns,
+                        text: txt,
+                        hasReject,
+                        hasStrongReject,
+                        hasVisibleAlways,
+                        menuTrigger: isMuse && preferAlways && !hasVisibleAlways ? menuTrigger : null,
+                        strictScope,
+                      };
+                      if (isRealDialog) {
                         bestModal = cand;
-                      } else if (!bestFallback) {
+                      } else if (
+                        !bestFallback ||
+                        (cand.hasReject && !bestFallback.hasReject) ||
+                        (cand.hasReject === bestFallback.hasReject && (
+                          (preferAlways && cand.hasVisibleAlways && !bestFallback.hasVisibleAlways) ||
+                          (preferAlways && !cand.hasVisibleAlways && cand.menuTrigger && !bestFallback.menuTrigger) ||
+                          (cand.approveBtns.length > bestFallback.approveBtns.length && cand.text.length <= 4500)
+                        ))
+                      ) {
                         bestFallback = cand;
                       }
                     }
@@ -536,7 +643,13 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                 const picked = pickPreferredApproveBtn(chosen.approveBtns, chosen.hasStrongReject, chosen.strictScope);
                 if (picked) {
                   seenBoxes.add(chosen.box);
-                  targets.push({ box: chosen.box, button: picked, text: chosen.text });
+                  targets.push({
+                    box: chosen.box,
+                    button: picked,
+                    menuTrigger: chosen.menuTrigger,
+                    text: chosen.text,
+                    isDialog: chosen.strictScope,
+                  });
                 }
               }
             }
@@ -569,6 +682,96 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             }
           } catch (_) {}
         };
+        const findOpenMenuPortal = (menu) => {
+          try {
+            const ctrlId = menu.getAttribute && menu.getAttribute('aria-controls');
+            if (ctrlId) {
+              const byId = document.getElementById(ctrlId);
+              if (byId && isElVisible(byId)) return byId;
+            }
+            const openMenus = Array.from(document.querySelectorAll('[role="menu"][data-state="open"], [role="menu"]')).filter((el) => isElVisible(el));
+            if (openMenus.length > 0) return openMenus[openMenus.length - 1];
+          } catch (_) {}
+          return null;
+        };
+        const openAlwaysFromMenuAndClick = async (target) => {
+          const menu = target.menuTrigger;
+          if (!menu || !menu.isConnected || isBtnDisabled(menu)) return;
+          menuOpenInFlight.add(target.box);
+          try {
+            if (menu.getAttribute('aria-expanded') !== 'true') {
+              const r = typeof menu.getBoundingClientRect === 'function' ? menu.getBoundingClientRect() : null;
+              const cx = r && r.width > 0 ? Math.round(r.left + r.width / 2) : 1;
+              const cy = r && r.height > 0 ? Math.round(r.top + r.height / 2) : 1;
+              const base = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
+              if (typeof PointerEvent === 'function') {
+                menu.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1 }));
+              } else {
+                menu.dispatchEvent(new MouseEvent('mousedown', { ...base, buttons: 1 }));
+              }
+            }
+            let alwaysItem = null;
+            let menuList = null;
+            let menuBlockedDanger = false;
+            for (let waited = 0; waited < 1000; waited += 80) {
+              await new Promise((resolve) => setTimeout(resolve, 80));
+              if (window.__mamAutoApprove !== true || window.__mamMusePreferAlways !== true || !menu.isConnected) break;
+              const list = findOpenMenuPortal(menu);
+              if (!list) continue;
+              const items = Array.from(list.querySelectorAll('[role="menuitem"], button, [role="button"]'))
+                .filter((el) => !isBtnDisabled(el) && isElVisible(el));
+              if (items.length === 0) continue;
+              menuList = list;
+              if (items.some((el) => isDangerText(getBtnLabel(el), false, false))) {
+                menuBlockedDanger = true;
+                break;
+              }
+              alwaysItem = items.find((el) => {
+                const lbl = getBtnLabel(el);
+                return isAlwaysApproveBtnLabel(lbl) && !isDangerText(lbl, true, target.isDialog);
+              }) || null;
+              break;
+            }
+            if (
+              !menuBlockedDanger &&
+              alwaysItem &&
+              menuList &&
+              window.__mamAutoApprove === true &&
+              window.__mamMusePreferAlways === true &&
+              target.box.isConnected &&
+              menu.isConnected &&
+              menuList.contains(alwaysItem) &&
+              !isBtnDisabled(alwaysItem)
+            ) {
+              const now = Date.now();
+              if (target.button) clickedAt.set(target.button, now);
+              menuTriedAt.set(menu, now);
+              lastAutoApproveClickMs = now;
+              dispatchApproveClick(alwaysItem);
+              return;
+            }
+            if (menu.isConnected && menu.getAttribute('aria-expanded') === 'true') {
+              document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+              await new Promise((resolve) => setTimeout(resolve, 60));
+            }
+            if (menuBlockedDanger) return;
+            if (
+              window.__mamAutoApprove === true &&
+              target.button &&
+              target.button.isConnected &&
+              !isBtnDisabled(target.button)
+            ) {
+              const now = Date.now();
+              clickedAt.set(target.button, now);
+              clickCounts.set(target.button, (clickCounts.get(target.button) || 0) + 1);
+              lastAutoApproveClickMs = now;
+              dispatchApproveClick(target.button);
+            }
+          } catch (_) {
+          } finally {
+            menuOpenInFlight.delete(target.box);
+          }
+        };
         window.__mamFindAuthPrompt = () => {
           const targets = findApprovalTargets();
           return targets.length > 0 ? targets[0].text.slice(0, 140) : '';
@@ -577,6 +780,7 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         let lastHiddenScanMs = 0;
         window.__mamScanAutoApprove = () => {
           if (window.__mamAutoApprove !== true) return false;
+          if (menuOpenInFlight.size > 0) return true;
           const targets = findApprovalTargets();
           const now = Date.now();
           const cooldownMs = window.__mamIsMuse === true
@@ -584,6 +788,17 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             : 1500;
           let clickedAny = false;
           for (const target of targets) {
+            if (target.menuTrigger && window.__mamIsMuse === true && window.__mamMusePreferAlways === true) {
+              const lastMenu = menuTriedAt.get(target.menuTrigger) || 0;
+              const lastBtn = target.button ? (clickedAt.get(target.button) || 0) : 0;
+              if (now - lastMenu < cooldownMs || now - lastBtn < cooldownMs) continue;
+              menuTriedAt.set(target.menuTrigger, now);
+              lastAutoApproveClickMs = now;
+              void openAlwaysFromMenuAndClick(target);
+              clickedAny = true;
+              break;
+            }
+            if (!target.button) continue;
             const last = clickedAt.get(target.button) || 0;
             if (now - last < cooldownMs) continue;
             clickedAt.set(target.button, now);

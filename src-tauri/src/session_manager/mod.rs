@@ -714,19 +714,27 @@ fn contains_ascii_word_phrase(haystack_lower: &str, phrase: &str) -> bool {
   false
 }
 
+pub(super) static AUTO_APPROVE_CFG_REV: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn bump_auto_approve_cfg_rev() -> u64 {
+  AUTO_APPROVE_CFG_REV.fetch_add(1, Ordering::SeqCst) + 1
+}
+
 pub(super) fn build_webview_auto_approve_vars_js(
   provider_id: &ProviderId,
   global_auto: bool,
   muse_cfg: &MuseAutoApproveConfig,
 ) -> String {
+  let rev = AUTO_APPROVE_CFG_REV.load(Ordering::SeqCst);
   let is_muse = provider_id.is_muse();
-  let effective_enabled = if is_muse { muse_cfg.enabled } else { global_auto };
   let extra_json = serde_json::to_string(&muse_cfg.extra_danger_keywords)
     .unwrap_or_else(|_| "\"\"".to_string());
   format!(
-    "window.__mamIsMuse = {}; window.__mamAutoApprove = {}; window.__mamMusePreferAlways = {}; window.__mamMuseAllowAll = {}; window.__mamMuseCooldownMs = {}; window.__mamMuseExtraDanger = {};",
+    "(() => {{ try {{ const isMuse = {}; const initRev = {}; let cfg = {{ rev: initRev, globalAuto: {}, museEnabled: {}, preferAlways: {}, allowAll: {}, cooldownMs: {}, extraDanger: {} }}; try {{ const raw = sessionStorage.getItem('__mam_aa_cfg__'); if (raw) {{ const saved = JSON.parse(raw); if (saved && typeof saved.rev === 'number' && saved.rev > initRev) cfg = saved; }} }} catch (_) {{}} window.__mamIsMuse = isMuse; window.__mamAutoApprove = isMuse ? Boolean(cfg.museEnabled) : Boolean(cfg.globalAuto); window.__mamMusePreferAlways = Boolean(cfg.preferAlways); window.__mamMuseAllowAll = Boolean(cfg.allowAll); window.__mamMuseCooldownMs = Number(cfg.cooldownMs) || 4000; window.__mamMuseExtraDanger = String(cfg.extraDanger || ''); try {{ sessionStorage.setItem('__mam_aa_cfg__', JSON.stringify(cfg)); }} catch (_) {{}} }} catch (_) {{}} }})();",
     if is_muse { "true" } else { "false" },
-    if effective_enabled { "true" } else { "false" },
+    rev,
+    if global_auto { "true" } else { "false" },
+    if muse_cfg.enabled { "true" } else { "false" },
     if !muse_cfg.prefer_single_allow { "true" } else { "false" },
     if muse_cfg.allow_all_permissions { "true" } else { "false" },
     muse_cfg.cooldown_ms.clamp(1200, 30_000),
@@ -740,9 +748,20 @@ pub(super) fn build_webview_auto_approve_sync_js(
   global_auto: bool,
   muse_cfg: &MuseAutoApproveConfig,
 ) -> String {
-  let vars = build_webview_auto_approve_vars_js(provider_id, global_auto, muse_cfg);
+  let rev = AUTO_APPROVE_CFG_REV.load(Ordering::SeqCst);
+  let is_muse = provider_id.is_muse();
+  let extra_json = serde_json::to_string(&muse_cfg.extra_danger_keywords)
+    .unwrap_or_else(|_| "\"\"".to_string());
   format!(
-    "(() => {{ try {{ {vars} if (typeof window.__mamSyncAutoApproveWatcher === 'function') window.__mamSyncAutoApproveWatcher(); if (window.__mamAutoApprove && typeof window.__mamScanAutoApprove === 'function') window.__mamScanAutoApprove(); }} catch (_) {{}} }})()"
+    "(() => {{ try {{ const isMuse = {}; const cfg = {{ rev: {}, globalAuto: {}, museEnabled: {}, preferAlways: {}, allowAll: {}, cooldownMs: {}, extraDanger: {} }}; window.__mamIsMuse = isMuse; window.__mamAutoApprove = isMuse ? cfg.museEnabled : cfg.globalAuto; window.__mamMusePreferAlways = cfg.preferAlways; window.__mamMuseAllowAll = cfg.allowAll; window.__mamMuseCooldownMs = cfg.cooldownMs; window.__mamMuseExtraDanger = cfg.extraDanger; try {{ sessionStorage.setItem('__mam_aa_cfg__', JSON.stringify(cfg)); }} catch (_) {{}} if (typeof window.__mamSyncAutoApproveWatcher === 'function') window.__mamSyncAutoApproveWatcher(); if (window.__mamAutoApprove && typeof window.__mamScanAutoApprove === 'function') window.__mamScanAutoApprove(); }} catch (_) {{}} }})()",
+    if is_muse { "true" } else { "false" },
+    rev,
+    if global_auto { "true" } else { "false" },
+    if muse_cfg.enabled { "true" } else { "false" },
+    if !muse_cfg.prefer_single_allow { "true" } else { "false" },
+    if muse_cfg.allow_all_permissions { "true" } else { "false" },
+    muse_cfg.cooldown_ms.clamp(1200, 30_000),
+    extra_json,
   )
 }
 
@@ -751,12 +770,14 @@ pub(super) fn build_webview_auto_approve_broadcast_js(
   global_auto: bool,
   muse_cfg: &MuseAutoApproveConfig,
 ) -> String {
+  let rev = AUTO_APPROVE_CFG_REV.load(Ordering::SeqCst);
   let extra_json = serde_json::to_string(&muse_cfg.extra_danger_keywords)
     .unwrap_or_else(|_| "\"\"".to_string());
   format!(
-    "(() => {{ try {{ const isMuse = window.__mamIsMuse === true; window.__mamAutoApprove = isMuse ? {} : {}; window.__mamMusePreferAlways = {}; window.__mamMuseAllowAll = {}; window.__mamMuseCooldownMs = {}; window.__mamMuseExtraDanger = {}; if (typeof window.__mamSyncAutoApproveWatcher === 'function') window.__mamSyncAutoApproveWatcher(); if (window.__mamAutoApprove && typeof window.__mamScanAutoApprove === 'function') window.__mamScanAutoApprove(); }} catch (_) {{}} }})()",
-    if muse_cfg.enabled { "true" } else { "false" },
+    "(() => {{ try {{ const isMuse = window.__mamIsMuse === true; const cfg = {{ rev: {}, globalAuto: {}, museEnabled: {}, preferAlways: {}, allowAll: {}, cooldownMs: {}, extraDanger: {} }}; window.__mamAutoApprove = isMuse ? cfg.museEnabled : cfg.globalAuto; window.__mamMusePreferAlways = cfg.preferAlways; window.__mamMuseAllowAll = cfg.allowAll; window.__mamMuseCooldownMs = cfg.cooldownMs; window.__mamMuseExtraDanger = cfg.extraDanger; try {{ sessionStorage.setItem('__mam_aa_cfg__', JSON.stringify(cfg)); }} catch (_) {{}} if (typeof window.__mamSyncAutoApproveWatcher === 'function') window.__mamSyncAutoApproveWatcher(); if (window.__mamAutoApprove && typeof window.__mamScanAutoApprove === 'function') window.__mamScanAutoApprove(); }} catch (_) {{}} }})()",
+    rev,
     if global_auto { "true" } else { "false" },
+    if muse_cfg.enabled { "true" } else { "false" },
     if !muse_cfg.prefer_single_allow { "true" } else { "false" },
     if muse_cfg.allow_all_permissions { "true" } else { "false" },
     muse_cfg.cooldown_ms.clamp(1200, 30_000),
@@ -1818,8 +1839,20 @@ impl SessionManager {
               return;
             }
             #[cfg(desktop)]
-            if require_webview && !locked.warm_pool.contains_key(&base) {
-              return;
+            {
+              // Desktop accounts with a live (non-suspended) WebView are handled directly by the
+              // WebView DOM + Radix dropdown watcher so the protocol poller never races it or
+              // prematurely resolves an approval with an allow_once fallback.
+              let has_live_desktop_webview = locked
+                .warm_pool
+                .get(&base)
+                .is_some_and(|e| !e.suspended.load(Ordering::SeqCst));
+              if has_live_desktop_webview {
+                return;
+              }
+              if require_webview && !locked.warm_pool.contains_key(&base) {
+                return;
+              }
             }
             if let Some(acc) = locked.store.accounts.iter().find(|a| {
               a.provider_id == base.provider_id
@@ -1836,24 +1869,15 @@ impl SessionManager {
           };
 
           if muse_auto_on {
+            #[cfg(mobile)]
             if let Some(ref slot) = locked.active_slot {
-              #[cfg(mobile)]
-              let webview_open = slot.view_instance_id > 0;
-              #[cfg(desktop)]
-              let webview_open = true;
-              if webview_open {
+              if slot.view_instance_id > 0 {
                 push_muse_target(&slot.account_key, true);
               }
             }
             #[cfg(desktop)]
-            for (k, entry) in &locked.warm_pool {
-              if !entry.suspended.load(Ordering::SeqCst) {
-                push_muse_target(k, true);
-              }
-            }
-            #[cfg(desktop)]
             for k in locked.in_flight_group_members.keys() {
-              push_muse_target(k, true);
+              push_muse_target(k, false);
             }
             for (k, ts) in &locked.recent_muse_activity_ms {
               if now.saturating_sub(*ts) <= 300_000 {

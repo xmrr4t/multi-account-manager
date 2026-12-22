@@ -1868,6 +1868,48 @@ impl MuseNoiseConn {
       .await
   }
 
+  async fn decide_approval_wire_single_scope(
+    &mut self,
+    approval_id: &str,
+    wire_decision: &str,
+    expected_message_revision: Option<i64>,
+    always_scope: Option<&str>,
+    timeout: Duration,
+  ) -> Result<(u64, Value), String> {
+    let clean_aid = approval_id.trim();
+    if clean_aid.is_empty()
+      || clean_aid.contains('/')
+      || clean_aid.contains('?')
+      || clean_aid.contains('#')
+      || clean_aid.contains('\\')
+      || clean_aid.contains("..")
+    {
+      return Err("Format ID persetujuan Muse tidak valid".to_string());
+    }
+    let clean_decision = wire_decision.trim().to_ascii_lowercase();
+    let mut decide_body = serde_json::json!({
+      "approval_id": clean_aid,
+      "decision": clean_decision,
+      "notification_channel": "ui",
+    });
+    if let Some(scope) = always_scope.map(str::trim).filter(|s| !s.is_empty()) {
+      decide_body["always_scope"] = Value::from(scope);
+    }
+    if let Some(rev) = expected_message_revision {
+      decide_body["expected_message_revision"] = Value::from(rev);
+    }
+    let decide_path = format!("/approvals/{clean_aid}/decide");
+    self
+      .unary_json(
+        SERVICE_SENTINEL,
+        "POST",
+        &decide_path,
+        decide_body.to_string().as_bytes(),
+        timeout,
+      )
+      .await
+  }
+
   async fn decide_approval(
     &mut self,
     approval_id: &str,
@@ -1945,6 +1987,37 @@ async fn decide_muse_approval_reliable(
           res = conn
             .decide_approval(clean_aid, raw_decision, None, allow_always_scope, timeout)
             .await;
+        }
+      }
+    }
+  }
+
+  if let Ok((st, _)) = &res {
+    if matches!(*st, 400 | 422) && !is_muse_negative_decision(raw_decision) {
+      let norm = raw_decision.trim().to_ascii_lowercase();
+      if matches!(norm.as_str(), "allow_always" | "allow_always_scoped") {
+        let primary_scope = allow_always_scope
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .unwrap_or("destination_domain");
+        let mut retry_scopes: Vec<Option<&str>> = vec![Some(primary_scope)];
+        if primary_scope != "destination" {
+          retry_scopes.push(Some("destination"));
+        }
+        retry_scopes.push(None);
+        for scope_opt in retry_scopes {
+          res = conn
+            .decide_approval_wire_single_scope(
+              clean_aid,
+              "allow_always",
+              expected_message_revision,
+              scope_opt,
+              timeout,
+            )
+            .await;
+          if matches!(&res, Ok((code, _)) if (200..300).contains(code)) {
+            break;
+          }
         }
       }
     }
@@ -2219,11 +2292,19 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
   let mut resolved_scope: Option<String> = None;
   let raw_opts = item
     .get("decision_options")
+    .or_else(|| item.get("decisionOptions"))
     .and_then(|v| v.as_array())
     .or_else(|| {
       item
         .get("server_presentation")
-        .and_then(|sp| sp.get("decision_options"))
+        .or_else(|| item.get("serverPresentation"))
+        .and_then(|sp| sp.get("decision_options").or_else(|| sp.get("decisionOptions")))
+        .and_then(|v| v.as_array())
+    })
+    .or_else(|| {
+      item
+        .get("display")
+        .and_then(|d| d.get("decision_options").or_else(|| d.get("decisionOptions")))
         .and_then(|v| v.as_array())
     });
   if let Some(arr) = raw_opts {
@@ -2247,6 +2328,9 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
           resolved_scope = opt
             .get("label")
             .and_then(|l| l.get("scope"))
+            .or_else(|| opt.get("scope"))
+            .or_else(|| opt.get("always_scope"))
+            .or_else(|| opt.get("allow_always_scope"))
             .and_then(|s| s.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -2258,6 +2342,7 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
   }
   if options.is_empty() {
     options.push(map_muse_decision_option("allow_once"));
+    options.push(map_muse_decision_option("allow_always"));
     options.push(map_muse_decision_option("deny"));
   }
 

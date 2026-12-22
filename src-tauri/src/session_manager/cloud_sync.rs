@@ -1521,6 +1521,7 @@ impl SessionManager {
           .muse_auto_approve_enabled
           .store(restored_muse.enabled, Ordering::SeqCst);
         *self.muse_auto_approve_cfg.write().unwrap() = restored_muse;
+        bump_auto_approve_cfg_rev();
         self.ui_zoom_percent.store(locked.store.settings.ui_zoom_percent, Ordering::SeqCst);
         #[cfg(desktop)]
         crate::platform::set_prevent_sleep(locked.store.settings.prevent_sleep);

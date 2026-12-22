@@ -3174,6 +3174,7 @@ impl SessionManager {
         .muse_auto_approve_enabled
         .store(next_muse_auto_approve.enabled, Ordering::SeqCst);
       *self.muse_auto_approve_cfg.write().unwrap() = next_muse_auto_approve.clone();
+      bump_auto_approve_cfg_rev();
       self.ui_zoom_percent.store(next_ui_zoom, Ordering::SeqCst);
       locked.global_shortcut_active = global_shortcut_active;
       locked.global_shortcut_error = global_shortcut_error;
