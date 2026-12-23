@@ -348,12 +348,14 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         const MUSE_BG_SURFACE_SEL = '[data-hatch-background-approval-surface="true"]';
         const MUSE_SUB_ITEM_SEL = '[role="button"][aria-expanded]';
         const MUSE_PRIMARY_SEL = '[data-hatch-approval-primary-action="true"]';
-        const MENU_TRIGGER_SEL = '[aria-haspopup="menu"]';
+        const MENU_TRIGGER_SEL = '[aria-haspopup="menu"], [aria-haspopup="listbox"], button[aria-label*="more allow" i]';
         const MODAL_BOX_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="approve" i], [class*="authorize" i], [class*="consent" i], [class*="confirm" i], [data-testid*="approv" i], [data-testid*="permiss" i]';
         const clickedAt = new WeakMap();
         const clickCounts = new WeakMap();
         const menuTriedAt = new WeakMap();
+        const previewClickedAt = new WeakMap();
         const menuOpenInFlight = new Set();
+        let lastReviewBannerClickMs = 0;
         const getBtnQuickLabel = (b) => ((b.textContent || b.getAttribute('aria-label') || b.getAttribute('title') || '') + '').replace(/\s+/g, ' ').trim();
         const getBtnLabel = (b) => ((b.innerText || b.textContent || b.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
         const isBtnDisabled = (b) => Boolean(b.disabled) || (b.getAttribute && b.getAttribute('aria-disabled') === 'true');
@@ -398,21 +400,56 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
           }
           return true;
         };
-        const isActionableBtn = (b, inDialogScope) => {
+        const isActionableBtn = (b, inDialogScope, inMuseCard = false) => {
           if (isBtnDisabled(b)) return false;
           const role = (b.getAttribute('role') || '').toLowerCase();
           if (role === 'tab' || role === 'switch' || role === 'menuitem' || role === 'menuitemcheckbox' || role === 'menuitemradio') return false;
           if (b.hasAttribute('aria-pressed') || b.hasAttribute('aria-selected')) return false;
-          if (b.closest && b.closest('nav, aside, header, [role="tablist"], [data-hatch-status-panel-card], [data-dh-pill], [data-dh-desktop-card]')) return false;
-          if (!inDialogScope && b.closest && b.closest('footer, pre, code, [contenteditable], form')) return false;
+          const inExplicitCard = inMuseCard || Boolean(b.closest && b.closest(MUSE_CARD_SEL));
+          if (!inExplicitCard) {
+            const blockedAnc = window.__mamIsMuse === true
+              ? 'nav, header, [role="tablist"], [data-hatch-status-panel-card], [data-dh-pill], [data-dh-desktop-card]'
+              : 'nav, aside, header, [role="tablist"], [data-hatch-status-panel-card], [data-dh-pill], [data-dh-desktop-card]';
+            if (b.closest && b.closest(blockedAnc)) return false;
+          } else if (b.closest && b.closest('nav, header, [role="tablist"]')) {
+            return false;
+          }
+          if (!inDialogScope && !inExplicitCard && b.closest && b.closest('footer, pre, code, [contenteditable], form')) return false;
           return isElVisible(b);
         };
-        const findMenuTrigger = (root) => {
+        const isSmallTriggerVisible = (el) => {
+          if (!el || !el.isConnected || el.hidden || (el.getAttribute && el.getAttribute('aria-hidden') === 'true')) return false;
+          if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return false;
+          let cur = el;
+          for (let d = 0; cur && cur.nodeType === 1 && cur !== document.documentElement && d < 12; d++) {
+            try {
+              const st = getComputedStyle(cur);
+              if (st.display === 'none' || st.visibility === 'hidden') return false;
+              const op = parseFloat(st.opacity);
+              if (!Number.isNaN(op) && op <= 0.05) return false;
+            } catch (_) {
+              return false;
+            }
+            cur = cur.parentElement;
+          }
+          if (!document.hidden) {
+            try {
+              const r = el.getBoundingClientRect();
+              if (r.width < 8 || r.height < 10) return false;
+            } catch (_) {
+              return false;
+            }
+          }
+          return true;
+        };
+        const findMenuTrigger = (root, inMuseCard = false) => {
           if (!root || !root.querySelectorAll) return null;
           const triggers = Array.from(root.querySelectorAll(MENU_TRIGGER_SEL));
           for (const tr of triggers) {
-            if (isBtnDisabled(tr) || !isElVisible(tr)) continue;
-            if (tr.closest && tr.closest('nav, aside, header, [role="tablist"], [data-hatch-status-panel-card]')) continue;
+            if (isBtnDisabled(tr) || !isSmallTriggerVisible(tr)) continue;
+            const inExplicitCard = inMuseCard || Boolean(tr.closest && tr.closest(MUSE_CARD_SEL));
+            if (!inExplicitCard && tr.closest && tr.closest('nav, header, [role="tablist"], [data-hatch-status-panel-card]')) continue;
+            if (inExplicitCard && tr.closest && tr.closest('nav, header, [role="tablist"]')) continue;
             return tr;
           }
           return null;
@@ -492,8 +529,8 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                   if (seenBoxes.has(scope)) continue;
                   const isRealDialog = isRealDialogEl(scope);
                   if (isDangerText(cardTxt, false, isRealDialog)) continue;
-                  const menuTrigger = findMenuTrigger(scope);
-                  const boxBtns = collectButtons(scope).filter((x) => !isMenuTrigger(x) && getBtnQuickLabel(x) && isActionableBtn(x, true));
+                  const menuTrigger = findMenuTrigger(scope, true);
+                  const boxBtns = collectButtons(scope).filter((x) => !isMenuTrigger(x) && getBtnQuickLabel(x) && isActionableBtn(x, true, true));
                   if (boxBtns.length === 0 && !menuTrigger) continue;
                   const hasStrongReject = boxBtns.some((x) => STRONG_REJECT_BTN_RE.test(getBtnLabel(x)));
                   const approveBtns = boxBtns.filter((x) => {
@@ -581,7 +618,7 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
               let bestFallback = null;
               let bestModal = null;
               for (let step = 0; step < 12 && cur && cur !== document.body && cur !== document.documentElement; step++) {
-                if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE' || cur.tagName === 'HEADER') break;
+                if (cur.tagName === 'NAV' || cur.tagName === 'HEADER' || (!isMuse && cur.tagName === 'ASIDE')) break;
                 let isModal = false;
                 try { isModal = typeof cur.matches === 'function' && cur.matches(MODAL_BOX_SEL); } catch (_) {}
                 const isRealDialog = isRealDialogEl(cur);
@@ -713,11 +750,20 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             let alwaysItem = null;
             let menuList = null;
             let menuBlockedDanger = false;
+            let clickedFallback = false;
             for (let waited = 0; waited < 1000; waited += 80) {
               await new Promise((resolve) => setTimeout(resolve, 80));
               if (window.__mamAutoApprove !== true || window.__mamMusePreferAlways !== true || !menu.isConnected) break;
               const list = findOpenMenuPortal(menu);
-              if (!list) continue;
+              if (!list) {
+                if (!clickedFallback && waited >= 240 && menu.getAttribute('aria-expanded') !== 'true') {
+                  clickedFallback = true;
+                  try {
+                    if (typeof menu.click === 'function') menu.click();
+                  } catch (_) {}
+                }
+                continue;
+              }
               const items = Array.from(list.querySelectorAll('[role="menuitem"], button, [role="button"]'))
                 .filter((el) => !isBtnDisabled(el) && isElVisible(el));
               if (items.length === 0) continue;
@@ -778,6 +824,40 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         };
         window.__mamHasRecentAutoApprove = () => (Date.now() - lastAutoApproveClickMs) < 2500;
         let lastHiddenScanMs = 0;
+        const tryOpenMuseBackgroundReview = (now) => {
+          if (window.__mamIsMuse !== true || window.__mamAutoApprove !== true) return false;
+          try {
+            // 1. If the right-side approvals panel is open and has collapsed preview rows, expand the first safe one.
+            const panelCard = document.querySelector(`${MUSE_CARD_SEL}[data-hatch-approval-surface="panel"]`);
+            const panelSection = panelCard && panelCard.closest ? panelCard.closest('section') : null;
+            if (panelSection) {
+              const previews = Array.from(panelSection.querySelectorAll('button[aria-expanded="false"]'))
+                .filter((b) => !b.closest(MUSE_CARD_SEL) && !isBtnDisabled(b) && isElVisible(b));
+              for (const preview of previews) {
+                const pTxt = getBtnLabel(preview);
+                if (!pTxt || isDangerText(pTxt, false, false)) continue;
+                const lastP = previewClickedAt.get(preview) || 0;
+                if (now - lastP < 4000) continue;
+                previewClickedAt.set(preview, now);
+                lastAutoApproveClickMs = now;
+                dispatchApproveClick(preview);
+                return true;
+              }
+            }
+            // 2. If the "N tasks need review" background banner is shown and no expanded card is actionable, click Review.
+            if (now - lastReviewBannerClickMs >= 10000) {
+              const bgBanner = document.querySelector(MUSE_BG_SURFACE_SEL);
+              const reviewBtn = bgBanner ? bgBanner.querySelector('button, [role="button"]') : null;
+              if (reviewBtn && !isBtnDisabled(reviewBtn) && isElVisible(reviewBtn)) {
+                lastReviewBannerClickMs = now;
+                lastAutoApproveClickMs = now;
+                dispatchApproveClick(reviewBtn);
+                return true;
+              }
+            }
+          } catch (_) {}
+          return false;
+        };
         window.__mamScanAutoApprove = () => {
           if (window.__mamAutoApprove !== true) return false;
           if (menuOpenInFlight.size > 0) return true;
@@ -806,6 +886,9 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             lastAutoApproveClickMs = now;
             dispatchApproveClick(target.button);
             clickedAny = true;
+          }
+          if (!clickedAny && targets.length === 0) {
+            clickedAny = tryOpenMuseBackgroundReview(now);
           }
           return clickedAny;
         };
