@@ -65,13 +65,25 @@ jobs:
               os.remove(notes_path)
           PY
 
-      - uses: actions/checkout@v7
-        if: ${{ steps.release.outputs.release_created == 'true' }}
-        with:
-          ref: main
+      - name: Detect open Release PR branch
+        id: release_pr
+        if: ${{ steps.release.outputs.release_created != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          BRANCH=$(gh pr list --base main --label "autorelease: pending" --state open --json headRefName --jq '.[0].headRefName // ""')
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
 
-      - name: Prefix CHANGELOG.md headings with "v"
-        if: ${{ steps.release.outputs.release_created == 'true' }}
+      - uses: actions/checkout@v7
+        if: ${{ steps.release.outputs.release_created != 'true' && steps.release_pr.outputs.branch != '' }}
+        with:
+          ref: ${{ steps.release_pr.outputs.branch }}
+
+      - name: Prefix CHANGELOG.md headings with "v" in Release PR
+        if: ${{ steps.release.outputs.release_created != 'true' && steps.release_pr.outputs.branch != '' }}
+        env:
+          PR_BRANCH: ${{ steps.release_pr.outputs.branch }}
         run: |
           python3 - <<'PY'
           import pathlib, re
@@ -99,8 +111,8 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add CHANGELOG.md
-            git commit -m "chore(release): prefix CHANGELOG headings with v [skip ci]"
-            git push origin HEAD:main
+            git commit -m "chore(release): prefix CHANGELOG headings with v"
+            git push origin "HEAD:${PR_BRANCH}"
           fi
 
   build-and-publish:
