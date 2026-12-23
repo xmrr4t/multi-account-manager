@@ -7965,6 +7965,16 @@ function currentProvider(state: ManagerSnapshot): ProviderInfo {
   );
 }
 
+function renderUpdateReleaseNotesHtml(raw: string): string {
+  const normalized = raw
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .replace(/^(#{1,3}\s+\[)(\d+\.\d+\.\d+(?:-[^\]]+)?)(\]\()/gm, "$1v$2$3")
+    .replace(/^(#{1,3}\s+)(\d+\.\d+\.\d+(?:-[^\s(]+)?)(\s+\()/gm, "$1v$2$3");
+  if (!normalized) return "";
+  return renderMarkdownBlocks(normalized, []);
+}
+
 function renderUpdateModal(): string {
   const res = updateState.result;
   const curVer = res ? res.currentVersion : "...";
@@ -7997,9 +8007,14 @@ function renderUpdateModal(): string {
   } else if (res) {
     const noteText = res.releaseNotes.trim();
     if (hasUpdate) {
-      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("Stability improvements and bug fixes."))}</div>`;
+      bodyHtml += `<div class="update-notes">${renderUpdateReleaseNotesHtml(noteText || t("Stability improvements and bug fixes."))}</div>`;
       if (!res.downloadUrl) {
         bodyHtml += `<div class="modal-desc">${tHtml("No automatic installer is available for this platform. Download it from the release page.")}</div>`;
+      }
+    } else if (res.releasePageUrl) {
+      bodyHtml += `<div class="modal-desc">${tHtml("You're up to date.")}</div>`;
+      if (noteText) {
+        bodyHtml += `<div class="update-notes">${renderUpdateReleaseNotesHtml(noteText)}</div>`;
       }
     } else {
       bodyHtml += `<div class="modal-desc">${escapeHtml(noteText || t("You're up to date."))}</div>`;
