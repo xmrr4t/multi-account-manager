@@ -1,0 +1,79 @@
+name: Auto-retry runner capacity failures
+
+on:
+  workflow_run:
+    workflows: ["Release Please", "Build installers", "Build Sync Server Docker"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry-capacity-cancelled:
+    name: Re-run failed jobs on runner capacity or provisioning failure
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+      && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Inspect jobs and re-run if interrupted by runner capacity or provisioning issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, time
+
+          repo = os.environ["GH_REPO"]
+          run_id = os.environ["RUN_ID"]
+          attempt = int(os.environ["RUN_ATTEMPT"])
+
+          raw = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"],
+              text=True,
+          )
+          jobs = json.loads(raw).get("jobs", [])
+
+          real_step_failures = []
+          for j in jobs:
+              if j.get("conclusion") == "failure" and j.get("runner_name"):
+                  failed_steps = [
+                      s.get("name")
+                      for s in (j.get("steps") or [])
+                      if s.get("conclusion") == "failure"
+                  ]
+                  if failed_steps:
+                      real_step_failures.append((j["name"], failed_steps))
+
+          if real_step_failures:
+              print(f"Skipping auto-retry: real build step failure(s) detected: {real_step_failures}")
+              raise SystemExit(0)
+
+          retryable_jobs = []
+          for j in jobs:
+              conclusion = j.get("conclusion")
+              runner_name = j.get("runner_name")
+              steps = j.get("steps") or []
+              if conclusion == "cancelled" and not runner_name:
+                  retryable_jobs.append(f"{j['name']} (unallocated runner cancelled)")
+              elif conclusion == "failure" and (
+                  not runner_name or not any(s.get("conclusion") == "failure" for s in steps)
+              ):
+                  retryable_jobs.append(f"{j['name']} (runner provisioning/shutdown failure)")
+
+          if not retryable_jobs:
+              print("Skipping auto-retry: no runner capacity or provisioning failure found.")
+              raise SystemExit(0)
+
+          print(
+              f"Detected runner capacity/provisioning failure on attempt {attempt}: {retryable_jobs}. "
+              "Waiting 120s before re-running failed jobs..."
+          )
+          time.sleep(120)
+          subprocess.check_call(["gh", "run", "rerun", run_id, "--failed"])
+          print(f"Successfully triggered re-run of failed jobs for run {run_id}.")
+          PY
