@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.4](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.3...v1.0.4) (2026-12-24)
+
+
+### Bug Fixes
+
+* **muse:** clear stale identity hint on logout and speed up re-login probe ([844c066](https://github.com/xmrr4t/multi-account-manager/commit/844c06628b1afe1d35ca01516a744e94d717e1f0))
+
 ## [1.0.3](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.2...v1.0.3) (2026-12-24)
 
 
