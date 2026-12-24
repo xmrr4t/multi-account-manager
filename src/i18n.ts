@@ -110,6 +110,7 @@ const BACKEND_ID_TO_EN: Readonly<Record<string, string>> = {
   "Selesai": "Done",
   "Gagal": "Failed",
   "Akun masuk": "Signed-in account",
+  "Akun menunggu masuk": "Pending sign-in",
   "Impor gagal": "Import failed",
 };
 

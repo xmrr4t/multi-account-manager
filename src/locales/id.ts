@@ -1041,6 +1041,7 @@ export const indonesian: Readonly<Record<string, string>> = {
   "Xiaodou · Doubao": "Xiaodou · Doubao",
   "Enabled": "Aktif",
   "Signed-in account": "Akun yang masuk",
+  "Pending sign-in": "Akun menunggu masuk",
   "{0} left": "Tersisa {0}",
   "[User]": "[Pengguna]",
   "Existing conclusion": "Kesimpulan saat ini",

@@ -1270,7 +1270,7 @@
     let mut acc = make_test_account(
       ProviderId::muse(),
       "00000000-0000-4000-8000-000000000903",
-      "Akun belum masuk",
+      "Akun menunggu masuk",
     );
     acc.auto_alias = true;
     acc.auth_state = AuthState::Unknown;
@@ -1381,14 +1381,30 @@
     assert_eq!(locked.store.accounts[0].alias, "alice@gmail.com");
     assert!(!locked.store.accounts[0].auto_alias);
 
-    // 4. Logout on a soft-fallback placeholder reverts "Akun masuk" -> "Akun belum masuk".
+    // 3b. Changing Muse email updates an email-based alias automatically even after auto_alias is false.
+    let (snap3b, _, _, _, _) = SessionManager::apply_detected_metadata_locked(
+      &mut locked,
+      &key,
+      vid,
+      Some("alice.new@gmail.com".to_string()),
+      None,
+      None,
+      None,
+      None,
+      None,
+    );
+    assert!(snap3b.is_some());
+    assert_eq!(locked.store.accounts[0].alias, "alice.new@gmail.com");
+    assert!(!locked.store.accounts[0].auto_alias);
+
+    // 4. Logout on a soft-fallback placeholder reverts "Akun masuk" -> "Akun menunggu masuk".
     locked.store.accounts[0].alias = "Akun masuk".to_string();
     locked.store.accounts[0].auto_alias = true;
     let snap_out = SessionManager::apply_logged_out_state_locked(&mut locked, &key, vid)
       .expect("logout should emit snapshot");
     let out_acc = &snap_out.accounts[0];
     assert_eq!(out_acc.auth_state, AuthState::LoggedOut);
-    assert_eq!(out_acc.alias, "Akun belum masuk");
+    assert_eq!(out_acc.alias, "Akun menunggu masuk");
     assert!(out_acc.auto_alias);
 
     drop(locked);

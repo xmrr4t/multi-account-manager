@@ -15,7 +15,18 @@ function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null 
 
 function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
-  return clean === "Akun masuk" || clean === "Signed-in account" ? t("Signed-in account") : (alias ?? "");
+  if (clean === "Akun masuk" || clean === "Signed-in account") {
+    return t("Signed-in account");
+  }
+  if (
+    clean === "Akun menunggu masuk" ||
+    clean === "Akun menunggu login" ||
+    clean === "Akun belum masuk" ||
+    clean === "Pending sign-in"
+  ) {
+    return t("Pending sign-in");
+  }
+  return alias ?? "";
 }
 
 function trackFeature(feature: string): void {

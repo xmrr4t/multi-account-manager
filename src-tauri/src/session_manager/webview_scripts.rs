@@ -1032,7 +1032,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     const BAD_EMAIL_RE = /^(?:support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
     const EMAIL_STRICT_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
     const PROVIDER_EMAIL_RE = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|meta\.com|facebook\.com)$/i;
-    const BAD_NAME_RE = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|Akun menunggu login|Akun masuk|Umum|Pengaturan)$/i;
+    const BAD_NAME_RE = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|Akun menunggu masuk|Akun menunggu login|Akun belum masuk|Akun masuk|Pending sign-in|Signed-in account|Umum|Pengaturan)$/i;
     const isGoodEmail = (s) => {
       if (typeof s !== 'string') return false;
       const clean = s.trim().toLowerCase();
@@ -2560,11 +2560,16 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       return r.width > 120 && r.height > 20;
     });
     if (isExternalLoginHost) {
-      if (/^\/(login|signin|signup|auth)\b/.test(path) || hasVisibleLoginInput()) {
-        return makeLoggedOut(false);
-      }
       if (isMetaAccountCenter && document.readyState !== 'loading') {
         const metaBodyText = (document.body && document.body.innerText) || '';
+        if (/^\/(login|signin|signup|auth)\b/.test(path) || /Log in to Meta|Masuk ke Meta|Create a Meta account|Buat akun Meta|Sign up for Meta/i.test(metaBodyText)) {
+          return makeLoggedOut(false);
+        }
+        // When user is actively typing a new email or OTP code in a Meta Account Center dialog,
+        // do not mark the account as logged out and do not capture half-typed email inputs yet.
+        if (hasVisibleLoginInput()) {
+          return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, metaCenter: true, pageError: '', typed: typed || phone, email: '', displayName: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey });
+        }
         const badMeta = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
         const providerMeta = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|meta\.com|facebook\.com)$/i;
         const metaEmailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
@@ -2593,10 +2598,10 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
           }
         }
         const metaEmail = validMeta.find((e) => !providerMeta.test(e)) || validMeta[0] || '';
-        if (!metaEmail && /Log in to Meta|Masuk ke Meta|Create a Meta account|Buat akun Meta|Sign up for Meta/i.test(metaBodyText)) {
-          return makeLoggedOut(false);
-        }
-        return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, pageError: '', typed: typed || phone, email: metaEmail, displayName: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey });
+        return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, metaCenter: true, pageError: '', typed: typed || phone, email: metaEmail, displayName: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey });
+      }
+      if (/^\/(login|signin|signup|auth)\b/.test(path) || hasVisibleLoginInput()) {
+        return makeLoggedOut(false);
       }
       return makeLoading();
     }
@@ -3291,7 +3296,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
             window.__mamNextFLen = nfLen;
             const nfEmails = [];
             let nfName = window.__mamNextFName || '';
-            const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|Akun menunggu login|Akun masuk|Umum|Pengaturan)$/i;
+            const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|Akun menunggu masuk|Akun menunggu login|Akun belum masuk|Akun masuk|Pending sign-in|Signed-in account|Umum|Pengaturan)$/i;
             const keyedEmailRe = /\\?"(?:email|user_email|userEmail|contact_email|contactEmail|primary_email|primaryEmail|email_address|emailAddress|billing_email|billingEmail|customer_email|customerEmail|login_email|loginEmail|account_email|accountEmail|verified_email|verifiedEmail|display_label|displayLabel|contact_point|contactPoint)\\?"\s*:\s*\\?"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\\?"/g;
             const keyedNameRe = /\\?"(?:display_name|displayName|full_name|fullName|preferred_username)\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/g;
             for (let i = 0; i < nfLen; i++) {

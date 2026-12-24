@@ -4443,6 +4443,7 @@ struct DesktopProbeResult {
   is_auth: bool,
   logged_out: bool,
   stale_session: bool,
+  is_meta_center: bool,
   page_error: String,
   page_diag: String,
   typed: String,
