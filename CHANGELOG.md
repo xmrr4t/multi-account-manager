@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.2...v1.0.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **muse:** sync display name on Meta Accounts Center email change and unify pending placeholder ([90ce4c4](https://github.com/xmrr4t/multi-account-manager/commit/90ce4c43b1381b7cff6914b396a750847d2a300e))
+
 ## [v1.0.2](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.1...v1.0.2) (2026-12-23)
 
 
