@@ -1397,7 +1397,12 @@
     assert_eq!(locked.store.accounts[0].alias, "alice.new@gmail.com");
     assert!(!locked.store.accounts[0].auto_alias);
 
-    // 4. Logout on a soft-fallback placeholder reverts "Akun masuk" -> "Akun menunggu masuk".
+    // 4. Logout on a soft-fallback placeholder reverts "Akun masuk" -> "Akun menunggu masuk"
+    //    and clears stale captured_identity_hint so re-login triggers instant email update.
+    #[cfg(desktop)]
+    if let Some(entry) = locked.warm_pool.get_mut(&key) {
+      entry.captured_identity_hint = Some("alice.old@gmail.com".to_string());
+    }
     locked.store.accounts[0].alias = "Akun masuk".to_string();
     locked.store.accounts[0].auto_alias = true;
     let snap_out = SessionManager::apply_logged_out_state_locked(&mut locked, &key, vid)
@@ -1406,6 +1411,11 @@
     assert_eq!(out_acc.auth_state, AuthState::LoggedOut);
     assert_eq!(out_acc.alias, "Akun menunggu masuk");
     assert!(out_acc.auto_alias);
+    #[cfg(desktop)]
+    assert_eq!(
+      locked.warm_pool.get(&key).and_then(|e| e.captured_identity_hint.as_deref()),
+      None
+    );
 
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);

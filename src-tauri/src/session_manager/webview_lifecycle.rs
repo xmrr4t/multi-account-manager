@@ -4734,7 +4734,8 @@ impl SessionManager {
               }
             }
             has_confirmed_auth = false;
-            next_delay_ms = Some(if tick_count < 6 { 950 } else { 6500 });
+            last_meta_center_email = None;
+            next_delay_ms = Some(if is_visible { 1000 } else if tick_count < 6 { 950 } else { 6500 });
           } else {
             next_delay_ms = Some(300);
           }
@@ -4757,7 +4758,13 @@ impl SessionManager {
           consecutive_auth_ticks = 0;
           consecutive_logged_out = 0;
           consecutive_page_error = 0;
-          next_delay_ms = Some(if tick_count < 6 { 500 } else { 6500 });
+          next_delay_ms = Some(if is_visible && (!has_confirmed_auth || popup_active) {
+            1000
+          } else if tick_count < 6 {
+            500
+          } else {
+            6500
+          });
         }
       }
     });
@@ -4980,6 +4987,7 @@ impl SessionManager {
       .iter_mut()
       .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
 
+    let was_logged_in = target.auth_state != AuthState::LoggedOut;
     let revert_placeholder = target.auto_alias && target.alias == "Akun masuk";
     let store_changed = revert_placeholder
       || !(target.auth_state == AuthState::LoggedOut
@@ -5008,6 +5016,17 @@ impl SessionManager {
         return None;
       }
     }
+
+    #[cfg(desktop)]
+    if was_logged_in {
+      if let Some(entry) = locked.warm_pool.get_mut(key) {
+        if entry.view_instance_id == view_instance_id {
+          entry.captured_identity_hint = None;
+        }
+      }
+    }
+    #[cfg(not(desktop))]
+    let _ = was_logged_in;
 
     Some(Self::snapshot_from_locked(locked))
   }
