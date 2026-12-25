@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.1.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.0...v1.1.1) (2026-12-25)
+## [v1.1.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.0...v1.1.1) (2026-12-25)
 
 
 ### Bug Fixes
