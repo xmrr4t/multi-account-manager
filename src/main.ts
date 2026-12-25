@@ -11083,11 +11083,35 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ]
       : [];
     const relayBusy = Boolean(ppModal.relaySaving);
+    const manualResults = ppModal.testResults ?? [];
+    const manualAliveCount = manualResults.filter((r) => r.ok).length;
+    const manualDeadCount = manualResults.length - manualAliveCount;
+    const subTestedResults = Object.values(ppModal.subTestMap ?? {});
+    const subAliveCount = subTestedResults.filter((r) => r.ok).length;
+    const subDeadCount = subTestedResults.length - subAliveCount;
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card proxy-pool-modal">
-          <div class="modal-title">${ppModal.createOnly ? tHtml("New proxy pool") : tHtml("Proxy pool (shared across accounts)")}</div>
+          <div class="proxy-pool-modal-head">
+            <div class="modal-title">${ppModal.createOnly ? tHtml("New proxy pool") : tHtml("Proxy pool (shared across accounts)")}</div>
+            ${
+              !ppModal.createOnly && pools.length > 0
+                ? `
+                  <div class="pool-tabs-row">
+                    ${pools
+                      .map((p) => {
+                        const cnt = p.proxies.length + (p.subscriptionNodes ?? []).filter((n) => n.enabled).length;
+                        return `<button class="pool-tab-btn ${ppModal.poolId === p.id ? "active" : ""}" data-select-pool="${escapeHtml(p.id)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.name)} <span>(${cnt})</span></button>`;
+                      })
+                      .join("")}
+                    <button id="pool-new-tab-btn" class="pool-tab-btn ${!ppModal.poolId ? "active" : ""}" type="button" ${saving ? "disabled" : ""}>${tHtml("+ New pool")}</button>
+                  </div>
+                `
+                : ""
+            }
+          </div>
+          <div class="settings-tab-body proxy-pool-body">
           ${
             isDesktop
               ? `
@@ -11150,32 +11174,21 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               `
               : ""
           }
-          ${
-            !ppModal.createOnly && pools.length > 0
-              ? `
-                <div class="pool-tabs-row">
-                  ${pools
-                    .map((p) => {
-                      const cnt = p.proxies.length + (p.subscriptionNodes ?? []).filter((n) => n.enabled).length;
-                      return `<button class="pool-tab-btn ${ppModal.poolId === p.id ? "active" : ""}" data-select-pool="${escapeHtml(p.id)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.name)} <span>(${cnt})</span></button>`;
-                    })
-                    .join("")}
-                  <button id="pool-new-tab-btn" class="pool-tab-btn ${!ppModal.poolId ? "active" : ""}" type="button" ${saving ? "disabled" : ""}>${tHtml("+ New pool")}</button>
-                </div>
-              `
-              : ""
-          }
           <div class="proxy-pool-grid">
             <div class="proxy-pool-col">
               <label class="modal-desc" for="pool-name-input">${tHtml("Proxy pool name")}</label>
               <input id="pool-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("E.g. US West residential")}" value="${escapeHtml(ppModal.nameDraft)}" ${saving ? "disabled" : ""} />
               <div class="pool-source-box">
                 <div class="pool-source-header">
-                  <div class="pool-source-tabs" role="tablist">
-                    <button class="pool-source-tab ${activeTab === "sub" ? "active" : ""}" data-pool-source-tab="sub" type="button" role="tab" aria-selected="${activeTab === "sub"}" ${busyPool ? "disabled" : ""}>${tHtml("Subscription")} <span>(${enabledSubCount})</span></button>
-                    <button class="pool-source-tab ${activeTab === "manual" ? "active" : ""}" data-pool-source-tab="manual" type="button" role="tab" aria-selected="${activeTab === "manual"}" ${busyPool ? "disabled" : ""}>${tHtml("Manual nodes")} <span id="pool-manual-count">(${manualCount})</span></button>
+                  <div class="pool-source-left">
+                    <div class="pool-source-tabs" role="tablist">
+                      <button class="pool-source-tab ${activeTab === "sub" ? "active" : ""}" data-pool-source-tab="sub" type="button" role="tab" aria-selected="${activeTab === "sub"}" ${busyPool ? "disabled" : ""}>${tHtml("Subscription")} <span>(${enabledSubCount})</span></button>
+                      <button class="pool-source-tab ${activeTab === "manual" ? "active" : ""}" data-pool-source-tab="manual" type="button" role="tab" aria-selected="${activeTab === "manual"}" ${busyPool ? "disabled" : ""}>${tHtml("Manual nodes")} <span id="pool-manual-count">(${manualCount})</span></button>
+                    </div>
+                    <input id="pool-manual-file-input" type="file" accept=".txt,text/plain" multiple hidden ${busyPool ? "disabled" : ""} />
+                    <button id="pool-manual-import-btn" class="btn mini-test-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("Import Proxy")}</button>
                   </div>
-                  <button id="pool-test-btn" class="btn mini-test-btn" type="button" title="${escapeHtml(t("Test using {0}", testTargetShortName))}" ${busyPool ? "disabled" : ""}>${testing ? t("Testing...") : t("Test speed")}</button>
+                  <button id="pool-test-btn" class="btn mini-test-btn" type="button" title="${escapeHtml(t("Test using {0}", testTargetShortName))}" ${busyPool ? "disabled" : ""}>${testing ? t("Checking...") : t("Health Check")}</button>
                 </div>
                 ${
                   activeTab === "sub"
@@ -11199,6 +11212,16 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               <button id="pool-sub-clear-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("Clear")}</button>
                               ${hasSubLatencies ? `<button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("Keep working nodes")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("By latency")}</button>` : ""}
                             </div>
+                            ${
+                              hasSubLatencies
+                                ? `<div class="pool-health-summary">
+                                    <div class="pool-health-pills">
+                                      <span class="pool-health-pill alive"><span class="pool-health-dot"></span>${tHtml("Alive: {0}", String(subAliveCount))}</span>
+                                      <span class="pool-health-pill dead"><span class="pool-health-dot"></span>${tHtml("Dead: {0}", String(subDeadCount))}</span>
+                                    </div>
+                                  </div>`
+                                : ""
+                            }
                             <div class="pool-sub-list">
                               ${
                                 visibleSubNodes.length === 0
@@ -11225,12 +11248,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       <textarea id="pool-proxies-input" class="modal-input pool-textarea" rows="4" placeholder="http://{account}:TOKEN@127.0.0.1:2260&#10;https://user:pass@proxy.example.com:8443&#10;http://127.0.0.1:17891-17895&#10;socks5://user:pass@1.2.3.4:1080" spellcheck="false" ${saving ? "disabled" : ""}>${escapeHtml(ppModal.proxiesDraft)}</textarea>
                       <div class="modal-hint">${tHtml("Supports rotating gateways (e.g. socks5://user:pass@host:1000) and placeholders: {0} (sticky per account, rotatable), {1} (random per connection).", "<code>{session}</code>", "<code>{rand}</code>")}</div>
                       ${
-                        ppModal.testResults && ppModal.testResults.length > 0
-                          ? `<div class="pool-test-list">
-                              ${ppModal.testResults
+                        manualResults.length > 0
+                          ? `<div class="pool-health-summary">
+                              <div class="pool-health-pills">
+                                <span class="pool-health-pill alive"><span class="pool-health-dot"></span>${tHtml("Alive: {0}", String(manualAliveCount))}</span>
+                                <span class="pool-health-pill dead"><span class="pool-health-dot"></span>${tHtml("Dead: {0}", String(manualDeadCount))}</span>
+                              </div>
+                              ${manualDeadCount > 0 ? `<button id="pool-manual-remove-dead-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("Remove dead")}</button>` : ""}
+                            </div>
+                            <div class="pool-test-list">
+                              ${manualResults
                                 .map(
                                   (r) =>
-                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span>${r.ok ? `${r.latencyMs}ms` : escapeHtml(r.message)}</span></div>`
+                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span class="pool-test-status">${r.ok ? tHtml("Alive · {0}ms", String(r.latencyMs)) : tHtml("Dead · {0}", escapeHtml(r.message))}</span></div>`
                                 )
                                 .join("")}
                             </div>`
@@ -11317,7 +11347,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               )}</div>
             </div>
           </div>
-          <div class="modal-footer">
+          </div>
+          <div class="modal-footer account-form-footer">
             ${editing ? `<button id="pool-delete-btn" class="btn danger-outline left-action" type="button" ${saving ? "disabled" : ""}>${tHtml("Delete pool")}</button>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Cancel")}</button>
             <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("Saving...") : t("Save and apply")}</button>
@@ -22030,6 +22061,65 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+    const poolManualFileInput = document.querySelector<HTMLInputElement>("#pool-manual-file-input");
+    document.querySelector<HTMLButtonElement>("#pool-manual-import-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool" || modal.saving || modal.testing || modal.subFetching) {
+        return;
+      }
+      if (poolManualFileInput) {
+        poolManualFileInput.value = "";
+        poolManualFileInput.click();
+      }
+    });
+    poolManualFileInput?.addEventListener("change", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.saving || cur.testing || cur.subFetching) return;
+      const files = Array.from(poolManualFileInput.files ?? []);
+      poolManualFileInput.value = "";
+      if (files.length === 0) return;
+      try {
+        const importedLines: string[] = [];
+        for (const f of files) {
+          const text = (await f.text()).replace(/^\uFEFF/, "");
+          for (const rawLine of text.split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (line && !line.startsWith("#")) {
+              importedLines.push(line);
+            }
+          }
+        }
+        if (modal !== cur) return;
+        if (importedLines.length === 0) {
+          cur.sourceTab = "manual";
+          cur.error = t("No valid proxy lines found in the selected .txt file");
+          render();
+          return;
+        }
+        const existingLines = cur.proxiesDraft
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const seen = new Set(existingLines.filter((s) => !s.startsWith("#")));
+        const merged = [...existingLines];
+        for (const line of importedLines) {
+          if (!seen.has(line)) {
+            seen.add(line);
+            merged.push(line);
+          }
+        }
+        cur.proxiesDraft = merged.join("\n");
+        cur.sourceTab = "manual";
+        cur.testResults = undefined;
+        cur.error = undefined;
+        render();
+      } catch (err) {
+        if (modal === cur) {
+          cur.error = String(err);
+          render();
+        }
+      }
+    });
+
     document.querySelector<HTMLInputElement>("#pool-sub-url-input")?.addEventListener("input", (ev) => {
       if (modal.kind === "proxy-pool") {
         modal.subUrlDraft = (ev.currentTarget as HTMLInputElement).value;
@@ -22239,6 +22329,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
         render();
       });
+    });
+
+    document.querySelector("#pool-manual-remove-dead-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool" || modal.saving || modal.testing || modal.subFetching) {
+        return;
+      }
+      const aliveResults = (modal.testResults ?? []).filter((r) => r.ok);
+      modal.proxiesDraft = aliveResults.map((r) => r.proxy).join("\n");
+      modal.testResults = aliveResults;
+      modal.error = undefined;
+      render();
     });
 
     document.querySelector("#pool-test-btn")?.addEventListener("click", async () => {
