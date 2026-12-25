@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.4...v1.1.0) (2026-12-25)
+
+
+### Features
+
+* **proxy-pool:** add Import Proxy .txt, Health Check Alive/Dead summary, and sticky modal layout ([989aabe](https://github.com/xmrr4t/multi-account-manager/commit/989aabe32f7816b5a30641f169e706721c5d38c8))
+
 ## [1.0.4](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.3...v1.0.4) (2026-12-24)
 
 
