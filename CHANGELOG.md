@@ -1,13 +1,20 @@
 # Changelog
 
-## [1.0.4](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.3...v1.0.4) (2026-12-24)
+## [v1.1.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.4...v1.1.0) (2026-12-25)
+
+
+### Features
+
+* **proxy-pool:** add Import Proxy .txt, Health Check Alive/Dead summary, and sticky modal layout ([989aabe](https://github.com/xmrr4t/multi-account-manager/commit/989aabe32f7816b5a30641f169e706721c5d38c8))
+
+## [v1.0.4](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.3...v1.0.4) (2026-12-24)
 
 
 ### Bug Fixes
 
 * **muse:** clear stale identity hint on logout and speed up re-login probe ([844c066](https://github.com/xmrr4t/multi-account-manager/commit/844c06628b1afe1d35ca01516a744e94d717e1f0))
 
-## [1.0.3](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.2...v1.0.3) (2026-12-24)
+## [v1.0.3](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.2...v1.0.3) (2026-12-24)
 
 
 ### Bug Fixes
