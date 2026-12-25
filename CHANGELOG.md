@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.1.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.0...v1.1.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **acl:** allow batch_import_accounts and missing Tauri commands in manager capability ([4b5a995](https://github.com/xmrr4t/multi-account-manager/commit/4b5a99582726b9890fe1804c81c45cb1abe6a95d))
+* **acl:** register missing commands in build.rs and manager capability ([700112b](https://github.com/xmrr4t/multi-account-manager/commit/700112bf1c977dd77269dc2b08b2f5567f5a84ee))
+
 ## [v1.1.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.0.4...v1.1.0) (2026-12-25)
 
 
