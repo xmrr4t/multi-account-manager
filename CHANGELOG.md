@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.2.1...v1.3.0) (2026-12-26)
+
+
+### Features
+
+* **muse:** switch Meta display name sync to manual action ([933a123](https://github.com/xmrr4t/multi-account-manager/commit/933a1234afb1adc11156139444e3dcd1518170ce))
+
 ## [v1.2.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.2.0...v1.2.1) (2026-12-26)
 
 
