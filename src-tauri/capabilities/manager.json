@@ -63,6 +63,7 @@
     "allow-reorder-providers",
     "allow-reorder-group-chats",
     "allow-reload-account",
+    "allow-sync-muse-display-name",
     "allow-clear-account-data",
     "allow-reveal-downloaded-file",
     "allow-pick-download-directory",

@@ -602,18 +602,23 @@ impl SessionManager {
             tokio::time::sleep(std::time::Duration::from_millis(850)).await;
             if let Some(probe) = Self::eval_identity_probe(&wv).await {
               if probe.is_auth {
-                let resolved_identity = if !probe.email.is_empty() {
-                  Some(probe.email)
-                } else if !probe.typed.is_empty() {
-                  Some(probe.typed)
+                let (resolved_identity, soft_identity) = if key.provider_id.is_muse() {
+                  (None, None)
                 } else {
-                  let locked = mgr.inner.lock().await;
-                  locked.cookie_identity_hints.get(&key).cloned()
-                };
-                let soft_identity = if resolved_identity.is_none() && !probe.display_name.is_empty() {
-                  Some(probe.display_name)
-                } else {
-                  None
+                  let resolved = if !probe.email.is_empty() {
+                    Some(probe.email)
+                  } else if !probe.typed.is_empty() {
+                    Some(probe.typed)
+                  } else {
+                    let locked = mgr.inner.lock().await;
+                    locked.cookie_identity_hints.get(&key).cloned()
+                  };
+                  let soft = if resolved.is_none() && !probe.display_name.is_empty() {
+                    Some(probe.display_name)
+                  } else {
+                    None
+                  };
+                  (resolved, soft)
                 };
                 let (just_authenticated, _) = mgr
                   .apply_detected_metadata(
@@ -4137,131 +4142,35 @@ impl SessionManager {
     )
   }
 
+  #[allow(dead_code)]
   pub(super) fn is_generic_placeholder_alias(raw: &str) -> bool {
     Self::is_pending_placeholder_alias(raw) || matches!(raw.trim(), "Akun masuk" | "Signed-in account")
   }
 
   #[cfg(desktop)]
-  pub(super) async fn apply_meta_center_email_update(
+  async fn probe_meta_account_center_email_once(
     self: &Arc<Self>,
     app: &AppHandle,
-    key: AccountKey,
-    view_instance_id: u64,
-    raw_email: String,
-    force_on_change: bool,
-  ) {
-    let cleaned = raw_email.trim().to_ascii_lowercase();
-    if !Self::is_email_like_alias(&cleaned) {
-      return;
-    }
-    let (snap_opt, fg_title, alias_changed) = {
-      let mut locked = self.inner.lock().await;
-      if !Self::is_view_instance_valid(&locked, &key, view_instance_id) {
-        return;
-      }
-      locked.cookie_identity_hints.remove(&key);
-      if let Some(entry) = locked.warm_pool.get_mut(&key) {
-        if entry.view_instance_id == view_instance_id {
-          entry.captured_identity_hint = Some(cleaned.clone());
-        }
-      }
-      let Some(target) = locked
-        .store
-        .accounts
-        .iter_mut()
-        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-      else {
-        return;
-      };
-      let can_update = force_on_change
-        || target.auto_alias
-        || Self::is_email_like_alias(&target.alias)
-        || Self::is_generic_placeholder_alias(&target.alias);
-      if !can_update || target.alias.eq_ignore_ascii_case(&cleaned) {
-        return;
-      }
-      target.alias = cleaned.clone();
-      target.auto_alias = false;
-      let snap_opt = if locked.persist_metadata().is_ok() {
-        Some(Self::snapshot_from_locked(&locked))
-      } else {
-        None
-      };
-      let fg_title = if snap_opt.is_some() {
-        let is_fg = locked
-          .active_slot
-          .as_ref()
-          .map(|s| s.committed && s.account_key == key)
-          .unwrap_or(false);
-        if is_fg {
-          let short_name = resolve_provider(&key.provider_id)
-            .map(|s| s.info.short_name)
-            .unwrap_or_else(|| key.provider_id.as_str().to_string());
-          Some(format!("{short_name} · {cleaned}"))
-        } else {
-          None
-        }
-      } else {
-        None
-      };
-      (snap_opt, fg_title, true)
-    };
-
-    if let Some(title) = fg_title {
-      if let Some(main_win) = app.get_window("main") {
-        let _ = main_win.set_title(&title);
-      }
-    }
-    if let Some(snap) = snap_opt {
-      if alias_changed {
-        self.mark_store_dirty();
-        self.schedule_auth_cloud_push(app);
-      }
-      self.emit_snapshot(app, &snap);
-    }
-  }
-
-  #[cfg(desktop)]
-  pub(super) async fn probe_meta_account_center_email(
-    self: Arc<Self>,
-    app: AppHandle,
-    key: AccountKey,
-    view_instance_id: u64,
-    allow_email_sync: bool,
-  ) {
-    let Ok(contact_url) = Url::parse("https://accountscenter.meta.com/personal_info/contact_points") else {
-      return;
-    };
-    let Ok(meta_url) = Url::parse("https://accountscenter.meta.com/") else {
-      return;
-    };
-    let Ok(parsed_uuid) = Uuid::parse_str(&key.uuid) else {
-      return;
-    };
+    key: &AccountKey,
+  ) -> Result<Option<String>, String> {
+    let contact_url = Url::parse("https://accountscenter.meta.com/personal_info/contact_points")
+      .map_err(|_| "URL Meta Accounts Center tidak valid".to_string())?;
+    let meta_url = Url::parse("https://accountscenter.meta.com/")
+      .map_err(|_| "URL Meta Accounts Center tidak valid".to_string())?;
+    let parsed_uuid =
+      Uuid::parse_str(&key.uuid).map_err(|_| "UUID akun tidak valid".to_string())?;
 
     let (proxy_raw, profile_dir) = {
       let locked = self.inner.lock().await;
-      if !Self::is_view_instance_valid(&locked, &key, view_instance_id) {
-        return;
-      }
       let Some(acc) = locked
         .store
         .accounts
         .iter()
-        .find(|a| {
-          a.provider_id == key.provider_id
-            && a.uuid == key.uuid
-            && (a.auto_alias
-              || (allow_email_sync
-                && (Self::is_email_like_alias(&a.alias)
-                  || Self::is_generic_placeholder_alias(&a.alias))))
-        })
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
       else {
-        return;
+        return Err("Data akun Muse tidak ditemukan".to_string());
       };
-      let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
-        return;
-      };
+      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc)?;
       let proxy_str = proxy
         .map(|u| u.to_string())
         .or_else(|| acc.proxy_url.clone())
@@ -4271,40 +4180,33 @@ impl SessionManager {
     };
 
     #[cfg(windows)]
-    let has_win_cookies = self
-      .read_windows_cookies_for_url(&app, &key, meta_url.clone())
-      .await
-      .is_ok_and(|(hdr, _)| !hdr.trim().is_empty());
-    #[cfg(not(windows))]
-    let has_win_cookies = true;
+    {
+      let has_win_cookies = self
+        .read_windows_cookies_for_url(app, key, meta_url.clone())
+        .await
+        .is_ok_and(|(hdr, _)| !hdr.trim().is_empty());
+      if !has_win_cookies {
+        return Ok(None);
+      }
+    }
 
     #[cfg(target_os = "macos")]
     {
       let Ok((hdr, _)) =
-        platform::read_macos_cookies_for_url(&app, parsed_uuid, meta_url.clone()).await
+        platform::read_macos_cookies_for_url(app, parsed_uuid, meta_url.clone()).await
       else {
-        return;
+        return Ok(None);
       };
       if hdr.trim().is_empty() {
-        return;
+        return Ok(None);
       }
     }
-    #[cfg(windows)]
-    {
-      if !has_win_cookies {
-        return;
-      }
-    }
-    #[cfg(not(windows))]
-    let _ = has_win_cookies;
 
-    let Ok(proxy) = platform::parse_account_proxy(&proxy_raw) else {
-      return;
-    };
+    let proxy = platform::parse_account_proxy(&proxy_raw)?;
     #[cfg(not(windows))]
     let _ = proxy;
     let Some(window) = app.get_window("main") else {
-      return;
+      return Ok(None);
     };
     let instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
     let build = || {
@@ -4338,14 +4240,16 @@ impl SessionManager {
     #[cfg(windows)]
     let temp_wv = platform::create_windows_account_webview(&window, &profile_dir, position, size, || {
       platform::with_windows_account_proxy(build(), proxy.as_ref(), &app.config().identifier)
-    }).await;
+    })
+    .await;
     #[cfg(not(windows))]
     let temp_wv = window.add_child(build(), position, size);
     let Ok(temp_wv) = temp_wv else {
-      return;
+      return Ok(None);
     };
     let _ = temp_wv.hide();
 
+    let mut found_email: Option<String> = None;
     let run_probe = async {
       if platform::verify_desktop_profile_binding(&temp_wv, parsed_uuid, &profile_dir)
         .await
@@ -4360,33 +4264,21 @@ impl SessionManager {
         if attempt == 8 {
           let _ = temp_wv.navigate(meta_url.clone());
         }
-        tokio::time::sleep(std::time::Duration::from_millis(if attempt == 0 { 800 } else { 600 }))
-          .await;
-        let still_needed = {
-          let locked = self.inner.lock().await;
-          Self::is_view_instance_valid(&locked, &key, view_instance_id)
-            && locked.store.accounts.iter().any(|a| {
-              a.provider_id == key.provider_id
-                && a.uuid == key.uuid
-                && (a.auto_alias
-                  || (allow_email_sync
-                    && (Self::is_email_like_alias(&a.alias)
-                      || Self::is_generic_placeholder_alias(&a.alias))))
-            })
-        };
-        if !still_needed {
-          break;
-        }
+        tokio::time::sleep(std::time::Duration::from_millis(if attempt == 0 {
+          800
+        } else {
+          600
+        }))
+        .await;
         let Some(probe) = Self::eval_identity_probe(&temp_wv).await else {
           continue;
         };
         if probe.logged_out {
           break;
         }
-        if !probe.email.is_empty() {
-          self
-            .apply_meta_center_email_update(&app, key.clone(), view_instance_id, probe.email, false)
-            .await;
+        let cleaned = probe.email.trim().to_ascii_lowercase();
+        if Self::is_email_like_alias(&cleaned) {
+          found_email = Some(cleaned);
           break;
         }
       }
@@ -4394,6 +4286,126 @@ impl SessionManager {
 
     run_probe.await;
     let _ = temp_wv.close();
+    Ok(found_email)
+  }
+
+  pub async fn sync_muse_display_name(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id =
+      ProviderId::parse(raw_provider).ok_or_else(|| "ID layanan tidak valid".to_string())?;
+    if !provider_id.is_muse() {
+      return Err("Sinkronisasi nama manual hanya untuk akun Muse".to_string());
+    }
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    let key = AccountKey {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+    };
+
+    #[cfg(not(desktop))]
+    {
+      let _ = (app, key);
+      return Err("Sinkronisasi nama akun Muse hanya didukung di desktop".to_string());
+    }
+
+    #[cfg(desktop)]
+    {
+      let warm_label = {
+        let locked = self.inner.lock().await;
+        if !locked
+          .store
+          .accounts
+          .iter()
+          .any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+        {
+          return Err("Data akun Muse tidak ditemukan".to_string());
+        }
+        locked
+          .warm_pool
+          .get(&key)
+          .map(|entry| entry.webview_label.clone())
+      };
+
+      let mut detected_email: Option<String> = None;
+      if let Some(label) = warm_label {
+        if let Some(wv) = app.get_webview(&label) {
+          if let Some(probe) = Self::eval_identity_probe(&wv).await {
+            let cleaned = probe.email.trim().to_ascii_lowercase();
+            if Self::is_email_like_alias(&cleaned) {
+              detected_email = Some(cleaned);
+            }
+          }
+        }
+      }
+
+      if detected_email.is_none() {
+        detected_email = self.probe_meta_account_center_email_once(app, &key).await?;
+      }
+
+      let Some(cleaned) = detected_email else {
+        return Err(
+          "Gagal membaca email akun Muse. Pastikan akun sudah login di mode Web lalu coba lagi."
+            .to_string(),
+        );
+      };
+
+      let (snap, fg_title, alias_changed) = {
+        let mut locked = self.inner.lock().await;
+        locked.cookie_identity_hints.remove(&key);
+        if let Some(entry) = locked.warm_pool.get_mut(&key) {
+          entry.captured_identity_hint = Some(cleaned.clone());
+        }
+        let Some(target) = locked
+          .store
+          .accounts
+          .iter_mut()
+          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+        else {
+          return Err("Data akun Muse tidak ditemukan".to_string());
+        };
+        let alias_changed = !target.alias.eq_ignore_ascii_case(&cleaned) || target.auto_alias;
+        target.alias = cleaned.clone();
+        target.auto_alias = false;
+        locked.notice = Some(if alias_changed {
+          format!("Nama akun Muse diperbarui: {cleaned}")
+        } else {
+          format!("Nama akun Muse sudah sinkron: {cleaned}")
+        });
+        if alias_changed {
+          locked.persist_metadata()?;
+        }
+        let is_fg = locked
+          .active_slot
+          .as_ref()
+          .map(|s| s.committed && s.account_key == key)
+          .unwrap_or(false);
+        let fg_title = if is_fg {
+          let short_name = resolve_provider(&key.provider_id)
+            .map(|s| s.info.short_name)
+            .unwrap_or_else(|| key.provider_id.as_str().to_string());
+          Some(format!("{short_name} · {cleaned}"))
+        } else {
+          None
+        };
+        (Self::snapshot_from_locked(&locked), fg_title, alias_changed)
+      };
+
+      if let Some(title) = fg_title {
+        if let Some(main_win) = app.get_window("main") {
+          let _ = main_win.set_title(&title);
+        }
+      }
+      if alias_changed {
+        self.mark_store_dirty();
+        self.schedule_auth_cloud_push(app);
+      }
+      self.emit_snapshot(app, &snap);
+      Ok(snap)
+    }
   }
 
   #[cfg(desktop)]
@@ -4412,10 +4424,6 @@ impl SessionManager {
       let mut consecutive_page_error: u8 = 0;
       let mut stale_session_reset_done = false;
       let mut has_confirmed_auth = false;
-      let mut meta_center_probed = false;
-      let mut saw_meta_center_popup = false;
-      let mut saw_meta_center_main = false;
-      let mut last_meta_center_email: Option<String> = None;
       let mut next_delay_ms: Option<u64> = None;
       loop {
         if let Some(delay_ms) = next_delay_ms.take() {
@@ -4480,54 +4488,26 @@ impl SessionManager {
         if let Some(p_label) = popup_label {
           if let Some(p_wv) = app.get_webview(&p_label) {
             popup_active = true;
-            if let Some(probe) = Self::eval_identity_probe(&p_wv).await {
-              if key.provider_id.is_muse() && probe.is_meta_center {
-                saw_meta_center_popup = true;
-                if !probe.email.is_empty() {
-                  let email_changed = last_meta_center_email
-                    .as_deref()
-                    .is_some_and(|prev| !prev.eq_ignore_ascii_case(&probe.email));
-                  last_meta_center_email = Some(probe.email.clone());
-                  mgr
-                    .apply_meta_center_email_update(
-                      &app,
-                      key.clone(),
-                      view_instance_id,
-                      probe.email.clone(),
-                      email_changed,
-                    )
-                    .await;
-                }
-              }
-              let popup_hint = if !probe.email.is_empty() {
-                Some(probe.email)
-              } else if !probe.typed.is_empty() {
-                Some(probe.typed)
-              } else {
-                None
-              };
-              if let Some(hint_val) = popup_hint {
-                let mut locked = mgr.inner.lock().await;
-                if let Some(entry) = locked.warm_pool.get_mut(&key) {
-                  if entry.view_instance_id == view_instance_id {
-                    entry.captured_identity_hint = Some(hint_val);
+            if !key.provider_id.is_muse() {
+              if let Some(probe) = Self::eval_identity_probe(&p_wv).await {
+                let popup_hint = if !probe.email.is_empty() {
+                  Some(probe.email)
+                } else if !probe.typed.is_empty() {
+                  Some(probe.typed)
+                } else {
+                  None
+                };
+                if let Some(hint_val) = popup_hint {
+                  let mut locked = mgr.inner.lock().await;
+                  if let Some(entry) = locked.warm_pool.get_mut(&key) {
+                    if entry.view_instance_id == view_instance_id {
+                      entry.captured_identity_hint = Some(hint_val);
+                    }
                   }
                 }
               }
             }
           }
-        }
-        if !popup_active && saw_meta_center_popup && key.provider_id.is_muse() {
-          saw_meta_center_popup = false;
-          meta_center_probed = true;
-          tauri::async_runtime::spawn(
-            Arc::clone(&mgr).probe_meta_account_center_email(
-              app.clone(),
-              key.clone(),
-              view_instance_id,
-              true,
-            ),
-          );
         }
 
         let Some(main_wv) = app.get_webview(&wv_label) else {
@@ -4553,39 +4533,13 @@ impl SessionManager {
         }
 
         if key.provider_id.is_muse() && probe.is_meta_center {
-          saw_meta_center_main = true;
-          if !probe.email.is_empty() {
-            let email_changed = last_meta_center_email
-              .as_deref()
-              .is_some_and(|prev| !prev.eq_ignore_ascii_case(&probe.email));
-            last_meta_center_email = Some(probe.email.clone());
-            mgr
-              .apply_meta_center_email_update(
-                &app,
-                key.clone(),
-                view_instance_id,
-                probe.email.clone(),
-                email_changed,
-              )
-              .await;
-          }
           next_delay_ms = Some(1500);
           continue;
         }
-        if key.provider_id.is_muse() && saw_meta_center_main && !probe.is_meta_center {
-          saw_meta_center_main = false;
-          meta_center_probed = true;
-          tauri::async_runtime::spawn(
-            Arc::clone(&mgr).probe_meta_account_center_email(
-              app.clone(),
-              key.clone(),
-              view_instance_id,
-              true,
-            ),
-          );
-        }
 
-        let (resolved_identity, soft_identity) = {
+        let (resolved_identity, soft_identity) = if key.provider_id.is_muse() {
+          (None, None)
+        } else {
           let mut locked = mgr.inner.lock().await;
           let cookie_hint = locked.cookie_identity_hints.get(&key).cloned();
           if let Some(entry) = locked.warm_pool.get_mut(&key) {
@@ -4630,30 +4584,6 @@ impl SessionManager {
           consecutive_logged_out = 0;
           consecutive_page_error = 0;
           stale_session_reset_done = false;
-          if key.provider_id.is_muse() && resolved_identity.is_none() && !meta_center_probed {
-            let needs_meta_probe = {
-              let locked = mgr.inner.lock().await;
-              locked.store.accounts.iter().any(|a| {
-                a.provider_id == key.provider_id
-                  && a.uuid == key.uuid
-                  && (a.auto_alias
-                    || (is_visible
-                      && (Self::is_email_like_alias(&a.alias)
-                        || Self::is_generic_placeholder_alias(&a.alias))))
-              })
-            };
-            if needs_meta_probe {
-              meta_center_probed = true;
-              tauri::async_runtime::spawn(
-                Arc::clone(&mgr).probe_meta_account_center_email(
-                  app.clone(),
-                  key.clone(),
-                  view_instance_id,
-                  true,
-                ),
-              );
-            }
-          }
           let (just_authenticated, needs_cookie_check) = mgr
             .apply_detected_metadata(
               &app,
@@ -4698,7 +4628,6 @@ impl SessionManager {
           });
         } else if probe.logged_out {
           consecutive_auth_ticks = 0;
-          meta_center_probed = false;
           consecutive_page_error = 0;
           consecutive_logged_out = consecutive_logged_out.saturating_add(1);
           if consecutive_logged_out >= 2 {
@@ -4734,7 +4663,6 @@ impl SessionManager {
               }
             }
             has_confirmed_auth = false;
-            last_meta_center_email = None;
             next_delay_ms = Some(if is_visible { 1000 } else if tick_count < 6 { 950 } else { 6500 });
           } else {
             next_delay_ms = Some(300);
@@ -5234,7 +5162,7 @@ impl SessionManager {
     }
     let should_push_auth = became_authenticated && !suppressed_by_recent_sync;
 
-    if target.auto_alias {
+    if !key.provider_id.is_muse() && target.auto_alias {
       if let Some(raw_id) = identity_opt {
         let cleaned = raw_id.trim();
         if !cleaned.is_empty() && cleaned.len() <= 80 {
@@ -5255,19 +5183,6 @@ impl SessionManager {
             alias_updated = Some(cleaned.to_string());
             changed = true;
           }
-        }
-      }
-    } else if key.provider_id.is_muse() {
-      if let Some(raw_id) = identity_opt {
-        let cleaned = raw_id.trim();
-        if Self::is_email_like_alias(cleaned)
-          && (Self::is_email_like_alias(&target.alias)
-            || Self::is_generic_placeholder_alias(&target.alias))
-          && !target.alias.eq_ignore_ascii_case(cleaned)
-        {
-          target.alias = cleaned.to_string();
-          alias_updated = Some(cleaned.to_string());
-          changed = true;
         }
       }
     }

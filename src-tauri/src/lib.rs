@@ -1873,6 +1873,22 @@ async fn reload_account(
 }
 
 #[tauri::command]
+async fn sync_muse_display_name(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman manajemen akun yang dapat menyinkronkan nama akun Muse".to_string());
+  }
+  mgr
+    .sync_muse_display_name(&app, &provider_id, &uuid)
+    .await
+}
+
+#[tauri::command]
 async fn clear_account_data(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4311,6 +4327,7 @@ pub fn run() {
       reorder_providers,
       reorder_group_chats,
       reload_account,
+      sync_muse_display_name,
       clear_account_data,
       reveal_downloaded_file,
       pick_download_directory,

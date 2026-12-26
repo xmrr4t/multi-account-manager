@@ -1934,6 +1934,8 @@ function buildAutoTemplateShortcut(
   return `tpl-${Date.now().toString(36).slice(-6)}`;
 }
 
+let museSyncingNameUuid: string | null = null;
+
 function renderMuseTemplatesButton(
   state: ManagerSnapshot,
   mode: "direct" | "web",
@@ -6123,6 +6125,11 @@ function renderDesktopDetailDrawer(
         <div class="wx-drawer-actions">
           <button class="wx-drawer-btn" data-desktop-pin-id="${escapeHtml(pinId)}" type="button">${desktopPinnedIds.has(pinId) ? t("Unpin") : t("Pin account")}</button>
           <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Edit name, proxy, or Cookie")}</button>
+          ${
+            acc.providerId === "muse" && !isMobilePlatform(state.platform)
+              ? `<button class="wx-drawer-btn" data-sync-muse-name-uuid="${escapeHtml(acc.uuid)}" type="button" ${museSyncingNameUuid === acc.uuid ? "disabled" : ""}>${museSyncingNameUuid === acc.uuid ? tHtml("Syncing display name…") : tHtml("Sync display name from Meta")}</button>`
+              : ""
+          }
           ${
             canToggleLightweight
               ? `<button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(acc.uuid)}" data-lightweight-enabled="${lightweight ? "1" : "0"}" type="button">${lightweight ? t("Switch to isolated web mode") : t("Switch to lightweight chat")}</button>`
@@ -22581,11 +22588,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector("#pool-test-btn")?.addEventListener("click", async () => {
       const cur = modal;
       if (cur.kind !== "proxy-pool" || cur.testing || cur.subFetching) return;
+      const scrollBehavior: ScrollBehavior =
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches || appearanceConfig.reduceMotion
+          ? "auto"
+          : "smooth";
       const targetTab = cur.sourceTab;
       if (targetTab === "sub") {
         if (!cur.subNodes.some((n) => n.enabled)) {
           cur.subError = t("Select at least one subscription node");
           render();
+          document.querySelector(".pool-sub-error")?.scrollIntoView({
+            behavior: scrollBehavior,
+            block: "nearest",
+          });
           return;
         }
       } else {
@@ -22596,6 +22611,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (lines.length === 0) {
           cur.error = t("Enter at least one proxy address");
           render();
+          document.querySelector("#modal-error-box")?.scrollIntoView({
+            behavior: scrollBehavior,
+            block: "nearest",
+          });
           return;
         }
       }
@@ -22658,9 +22677,30 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (modal === cur) {
           cur.testing = false;
           render();
-          if (cur.error) {
-            document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
-          }
+          requestAnimationFrame(() => {
+            if (modal !== cur) return;
+            if (cur.error) {
+              document.querySelector("#modal-error-box")?.scrollIntoView({
+                behavior: scrollBehavior,
+                block: "nearest",
+              });
+              return;
+            }
+            if (cur.subError) {
+              document.querySelector(".pool-sub-error")?.scrollIntoView({
+                behavior: scrollBehavior,
+                block: "nearest",
+              });
+              return;
+            }
+            const summaryEl = document.querySelector<HTMLElement>(".pool-health-summary");
+            const resultListEl = document.querySelector<HTMLElement>(".pool-test-list");
+            if (summaryEl) {
+              summaryEl.scrollIntoView({ behavior: scrollBehavior, block: "center" });
+            } else if (resultListEl) {
+              resultListEl.scrollIntoView({ behavior: scrollBehavior, block: "nearest" });
+            }
+          });
         }
       }
     });
@@ -27177,6 +27217,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       insertTarget: insertTarget ?? null,
     });
   };
+
+  document.querySelectorAll<HTMLButtonElement>("[data-sync-muse-name-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uuid = btn.dataset.syncMuseNameUuid;
+      if (!uuid || museSyncingNameUuid) return;
+      museSyncingNameUuid = uuid;
+      rerenderPreservingScroll();
+      try {
+        const nextSnap = await invoke<ManagerSnapshot>("sync_muse_display_name", {
+          providerId: "muse",
+          uuid,
+        });
+        if (acceptSnapshot(nextSnap)) {
+          syncViewModeFromSnapshot(snapshot!);
+        }
+      } catch (err) {
+        if (snapshot) {
+          snapshot = { ...snapshot, notice: String(err) };
+        }
+      } finally {
+        museSyncingNameUuid = null;
+        rerenderPreservingScroll();
+      }
+    });
+  });
 
   document.querySelector<HTMLButtonElement>("#muse-message-templates-btn")?.addEventListener("click", (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;

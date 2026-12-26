@@ -1268,7 +1268,7 @@
     let store_path = temp_dir.join("accounts.json");
 
     let mut acc = make_test_account(
-      ProviderId::muse(),
+      ProviderId::hark(),
       "00000000-0000-4000-8000-000000000903",
       "Akun menunggu masuk",
     );
@@ -1381,21 +1381,53 @@
     assert_eq!(locked.store.accounts[0].alias, "alice@gmail.com");
     assert!(!locked.store.accounts[0].auto_alias);
 
-    // 3b. Changing Muse email updates an email-based alias automatically even after auto_alias is false.
-    let (snap3b, _, _, _, _) = SessionManager::apply_detected_metadata_locked(
+    // 3b. Muse accounts do not auto-rename via metadata detection (manual sync only).
+    let mut muse_acc = make_test_account(
+      ProviderId::muse(),
+      "00000000-0000-4000-8000-000000000904",
+      "Akun menunggu masuk",
+    );
+    muse_acc.auto_alias = true;
+    let muse_key = AccountKey {
+      provider_id: muse_acc.provider_id.clone(),
+      uuid: muse_acc.uuid.clone(),
+    };
+    locked.store.accounts.push(muse_acc);
+    #[cfg(desktop)]
+    locked.warm_pool.insert(
+      muse_key.clone(),
+      WarmDesktopEntry {
+        account_key: muse_key.clone(),
+        view_instance_id: vid + 1,
+        webview_label: "wv-muse-no-auto".to_string(),
+        popup_label: None,
+        paint_ready: true,
+        readiness: tokio::sync::watch::channel(Ok(true)).0,
+        staged_painted: true,
+        navigation_reached: true,
+        load_gen: Arc::new(AtomicU64::new(1)),
+        last_url: None,
+        captured_identity_hint: None,
+        watcher_running: false,
+        probe_notify: Arc::new(tokio::sync::Notify::new()),
+        last_used_ms: 1,
+        alive_flag: Arc::new(AtomicBool::new(true)),
+        suspended: Arc::new(AtomicBool::new(false)),
+      },
+    );
+    let _ = SessionManager::apply_detected_metadata_locked(
       &mut locked,
-      &key,
-      vid,
-      Some("alice.new@gmail.com".to_string()),
-      None,
+      &muse_key,
+      vid + 1,
+      Some("muse.user@gmail.com".to_string()),
+      Some("Muse User".to_string()),
       None,
       None,
       None,
       None,
     );
-    assert!(snap3b.is_some());
-    assert_eq!(locked.store.accounts[0].alias, "alice.new@gmail.com");
-    assert!(!locked.store.accounts[0].auto_alias);
+    assert_eq!(locked.store.accounts[1].alias, "Akun menunggu masuk");
+    assert!(locked.store.accounts[1].auto_alias);
 
     // 4. Logout on a soft-fallback placeholder reverts "Akun masuk" -> "Akun menunggu masuk"
     //    and clears stale captured_identity_hint so re-login triggers instant email update.
