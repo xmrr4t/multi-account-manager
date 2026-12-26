@@ -1,6 +1,13 @@
 # Changelog
 
-## [1.2.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.1...v1.2.0) (2026-12-26)
+## [v1.2.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.2.0...v1.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **accounts:** improve list auto-scroll, offline presence, and sync prefs ([b37a276](https://github.com/xmrr4t/multi-account-manager/commit/b37a276a40e1dad1d34ee53bf3d842c2ce0de9a9))
+
+## [v1.2.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.1...v1.2.0) (2026-12-26)
 
 
 ### Features
