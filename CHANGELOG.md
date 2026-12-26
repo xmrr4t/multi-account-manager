@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.1...v1.2.0) (2026-12-26)
+
+
+### Features
+
+* **muse:** add message template quick-paste and WebView status strip ([3407c4d](https://github.com/xmrr4t/multi-account-manager/commit/3407c4d9a77e9fc04e1a97faaf2867e5f4751620))
+
 ## [v1.1.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.1.0...v1.1.1) (2026-12-25)
 
 
