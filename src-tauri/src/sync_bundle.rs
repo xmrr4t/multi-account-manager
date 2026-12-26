@@ -2563,6 +2563,8 @@ mod tests {
         preferences: Some(SyncAppPreferences {
           prevent_sleep: Some(true),
           ui_zoom_percent: Some(110),
+          idle_reclaim_mins: Some(0),
+          silent_sync_interval_mins: Some(0),
           ..SyncAppPreferences::default()
         }),
         ..SyncAppConfigBundle::default()
@@ -2588,6 +2590,8 @@ mod tests {
     assert_eq!(cfg.mcp_servers[0].name, "Test MCP");
     assert!(cfg.local_gateway.as_ref().is_some_and(|gw| gw.enabled && gw.port == 19735));
     assert_eq!(cfg.preferences.as_ref().and_then(|p| p.ui_zoom_percent), Some(110));
+    assert_eq!(cfg.preferences.as_ref().and_then(|p| p.idle_reclaim_mins), Some(0));
+    assert_eq!(cfg.preferences.as_ref().and_then(|p| p.silent_sync_interval_mins), Some(0));
 
     let mut legacy_payload = dec;
     legacy_payload.app_config = None;

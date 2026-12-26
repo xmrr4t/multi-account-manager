@@ -1235,7 +1235,7 @@ impl SessionManager {
               s.global_shortcut = v;
             }
             if let Some(v) = prefs.ui_zoom_percent {
-              s.ui_zoom_percent = v.clamp(70, 150);
+              s.ui_zoom_percent = normalize_ui_zoom_percent(v);
             }
             if let Some(v) = prefs.auto_approve {
               s.auto_approve = v;
@@ -1247,13 +1247,13 @@ impl SessionManager {
               s.isolate_same_proxy_keep_alive = v;
             }
             if let Some(v) = prefs.max_warm_desktop_views {
-              s.max_warm_desktop_views = v.clamp(1, 12);
+              s.max_warm_desktop_views = normalize_max_warm_desktop_views(v);
             }
             if let Some(v) = prefs.idle_reclaim_mins {
-              s.idle_reclaim_mins = v.clamp(1, 240);
+              s.idle_reclaim_mins = normalize_idle_reclaim_mins(v);
             }
             if let Some(v) = prefs.silent_sync_interval_mins {
-              s.silent_sync_interval_mins = v.clamp(1, 1440);
+              s.silent_sync_interval_mins = v.min(120);
             }
             if let Some(v) = prefs.enable_protocol_transport {
               s.enable_protocol_transport = v;

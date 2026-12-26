@@ -3913,6 +3913,80 @@ const updateState: {
 };
 
 const scrollOffsets: Record<string, number> = {};
+let pendingScrollToAccount: AccountKey | null = null;
+let hasDoneInitialActiveScroll = false;
+let pendingScrollRafScheduled = false;
+
+function queueScrollToAccount(key: AccountKey | null | undefined): void {
+  if (!key || !key.providerId || !key.uuid) return;
+  pendingScrollToAccount = { providerId: key.providerId, uuid: key.uuid };
+}
+
+function scrollAccountRowIntoView(key: AccountKey): "scrolled" | "pending" | "missing" {
+  if (!snapshot) return "pending";
+  const isMobile = isMobilePlatform(snapshot.platform);
+  const container = isMobile
+    ? document.querySelector<HTMLElement>(".mobile-im-scroll")
+    : document.querySelector<HTMLElement>(".wx-list-scroll");
+  if (!container) return "missing";
+  if (container.clientHeight <= 0) return "pending";
+
+  const selector = `[data-provider-id="${CSS.escape(key.providerId)}"][data-switch-uuid="${CSS.escape(key.uuid)}"]`;
+  const row = container.querySelector<HTMLElement>(selector);
+  if (!row) return "missing";
+
+  const cRect = container.getBoundingClientRect();
+  const rRect = row.getBoundingClientRect();
+  if (cRect.height <= 0 || rRect.height <= 0) return "pending";
+
+  const rowTop = rRect.top - cRect.top + container.scrollTop;
+  const rowBottom = rowTop + rRect.height;
+  const viewTop = container.scrollTop;
+  const viewBottom = viewTop + container.clientHeight;
+  const isFullyVisible = rowTop >= viewTop + 4 && rowBottom <= viewBottom - 4;
+
+  if (!isFullyVisible) {
+    suppressQuotaScrollHideUntil = Date.now() + 220;
+    const centeredTop = Math.round(rowTop - (container.clientHeight - rRect.height) / 2);
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    container.scrollTop = Math.max(0, Math.min(maxScroll, centeredTop));
+  }
+
+  if (isMobile) {
+    scrollOffsets[`mobile:${mobileTab}`] = container.scrollTop;
+  } else {
+    scrollOffsets[`desktop:${desktopTab}`] = container.scrollTop;
+    scrollOffsets[snapshot.selectedProviderId] = container.scrollTop;
+  }
+  return "scrolled";
+}
+
+function flushPendingScrollToAccount(): void {
+  if (!pendingScrollToAccount || !snapshot || modal.kind !== "none") return;
+  const target = pendingScrollToAccount;
+  const status = scrollAccountRowIntoView(target);
+  if (status === "scrolled") {
+    pendingScrollToAccount = null;
+    hasDoneInitialActiveScroll = true;
+    return;
+  }
+  if (status === "pending" && !pendingScrollRafScheduled) {
+    pendingScrollRafScheduled = true;
+    requestAnimationFrame(() => {
+      pendingScrollRafScheduled = false;
+      flushPendingScrollToAccount();
+    });
+    return;
+  }
+  if (status === "missing") {
+    const existsInSnapshot = snapshot.accounts.some(
+      (a) => a.providerId === target.providerId && a.uuid === target.uuid
+    );
+    if (!existsInSnapshot) {
+      pendingScrollToAccount = null;
+    }
+  }
+}
 
 function toggleDesktopPin(itemId: string): void {
   if (desktopPinnedIds.has(itemId)) {
@@ -3998,7 +4072,18 @@ function resolveAccountPresence(
   };
 }
 
-function renderPresencePip(presence: { state: AccountPresenceState; label: string; resetText: string }): string {
+function isAccountWebviewOffline(state: ManagerSnapshot, acc: AccountRecord): boolean {
+  if (isMobilePlatform(state.platform)) return false;
+  if (usesNativeDirectStage(acc)) return false;
+  return !state.warmAccounts.some(
+    (k) => k.providerId === acc.providerId && k.uuid === acc.uuid
+  );
+}
+
+function renderPresencePip(
+  presence: { state: AccountPresenceState; label: string; resetText: string },
+  webviewOffline = false
+): string {
   const title = presence.resetText
     ? `${presence.label} · ${presence.resetText}`
     : presence.label;
@@ -4007,6 +4092,10 @@ function renderPresencePip(presence: { state: AccountPresenceState; label: strin
   }
   if (presence.state === "offline") {
     return `<span class="wx-presence-dot offline" title="${escapeHtml(title)}">!</span>`;
+  }
+  if (webviewOffline) {
+    const offlineTitle = `${title} · ${t("WebView offline")}`;
+    return `<span class="wx-presence-dot unknown" title="${escapeHtml(offlineTitle)}"></span>`;
   }
   if (presence.state === "low") {
     return `<span class="wx-presence-dot low" title="${escapeHtml(title)}"></span>`;
@@ -5106,7 +5195,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             return `<div class="wx-chat-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
             ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
             <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
-            ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
+            ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence, isAccountWebviewOffline(state, acc))}
           </div>`;
           })()}
           <div class="wx-chat-body">
@@ -5341,7 +5430,7 @@ function renderDesktopContactsTab(
                                   const av = resolveAccountAvatarUrl(acc);
                                   return `<div class="wx-contact-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
                                   ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
-                                  ${renderPresencePip(presence)}
+                                  ${renderPresencePip(presence, isAccountWebviewOffline(state, acc))}
                                 </div>`;
                                 })()}
                                 <div class="wx-contact-meta">
@@ -7690,6 +7779,8 @@ function restoreScrollPosition(): void {
         }
       }
     }
+  } else {
+    flushPendingScrollToAccount();
   }
 }
 
@@ -11585,7 +11676,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <input id="tpl-title-input" class="modal-input" maxlength="80" placeholder="${tHtml("Title (e.g. Greeting / Follow-up)")}" aria-label="${tHtml("Template title")}" value="${escapeHtml(tModal.titleDraft)}" ${saving ? "disabled" : ""} />
               <input id="tpl-shortcut-input" class="modal-input tpl-shortcut-input" maxlength="24" placeholder="${tHtml("Shortcut (optional)")}" aria-label="${tHtml("Template shortcut")}" value="${escapeHtml(tModal.shortcutDraft)}" ${saving ? "disabled" : ""} />
             </div>
-            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="4000" placeholder="${tHtml("Enter template text to paste…")}" aria-label="${tHtml("Template text")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
+            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="8000" placeholder="${tHtml("Enter template text to paste…")}" aria-label="${tHtml("Template text")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
             <div class="skill-editor-actions">
               ${tModal.editingId ? `<button id="tpl-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Cancel editing")}</button>` : ""}
               <button id="tpl-save-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("Saving...") : tModal.editingId ? t("Save changes") : t("+ Add template")}</button>
@@ -12729,7 +12820,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             return `<div class="wx-chat-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
             ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
             <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
-            ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
+            ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence, isAccountWebviewOffline(state, acc))}
           </div>`;
           })()}
           <div class="wx-chat-body">
@@ -17926,6 +18017,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       setChatPlatformFilter(next);
       scrollOffsets["desktop:chats"] = 0;
       scrollOffsets["mobile:messages"] = 0;
+      if (targetSwitch?.kind === "account") {
+        queueScrollToAccount({
+          providerId: targetSwitch.providerId,
+          uuid: targetSwitch.uuid,
+        });
+      } else if (
+        state.activeAccount &&
+        (next === "all" || state.activeAccount.providerId === next)
+      ) {
+        queueScrollToAccount(state.activeAccount);
+      }
       render();
       restoreScrollPosition();
       if (isDesktop) {
@@ -26658,6 +26760,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       currentModal.saving = true;
       render();
       let saved = false;
+      const prevAccountKeys =
+        currentModal.kind === "add"
+          ? new Set((snapshot?.accounts ?? []).map((a) => `${a.providerId}:${a.uuid}`))
+          : null;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
         const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
@@ -26682,6 +26788,30 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
             proxyViaRelay,
           });
+        if (saved && currentModal.kind === "add" && snapshot) {
+          const newlyAdded = prevAccountKeys
+            ? snapshot.accounts.find((a) => !prevAccountKeys.has(`${a.providerId}:${a.uuid}`))
+            : undefined;
+          const newTargetKey: AccountKey | null = newlyAdded
+            ? { providerId: newlyAdded.providerId, uuid: newlyAdded.uuid }
+            : (snapshot.activeAccount ?? snapshot.switchingAccount ?? null);
+          if (newTargetKey) {
+            if (!isMobilePlatform(snapshot.platform)) {
+              if (desktopTab === "chats") {
+                const effFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(snapshot));
+                if (effFilter !== "all" && effFilter !== newTargetKey.providerId) {
+                  setChatPlatformFilter(newTargetKey.providerId);
+                }
+              }
+              if (desktopSearchQuery.trim()) {
+                desktopSearchQuery = "";
+              }
+            } else if (mobileMessagesQuery.trim()) {
+              mobileMessagesQuery = "";
+            }
+            queueScrollToAccount(newTargetKey);
+          }
+        }
         if (
           saved &&
           currentModal.kind === "rename" &&
@@ -28280,6 +28410,12 @@ async function bootstrap(): Promise<void> {
     if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
       optimisticSwitching = null;
     }
+    if (!hasDoneInitialActiveScroll && !pendingScrollToAccount) {
+      const restoredKey = snapshot!.activeAccount ?? snapshot!.switchingAccount;
+      if (restoredKey) {
+        queueScrollToAccount(restoredKey);
+      }
+    }
     render();
     restoreScrollPosition();
       }),
@@ -28760,7 +28896,13 @@ async function bootstrap(): Promise<void> {
       });
     }
   }
+  queueScrollToAccount(
+    snapshot.activeAccount ?? snapshot.switchingAccount ?? snapshot.lastCommitted
+  );
   render();
+  requestAnimationFrame(() => {
+    flushPendingScrollToAccount();
+  });
   (window as unknown as { __mamAppMounted?: boolean }).__mamAppMounted = true;
   syncDesktopLeftPaneWidthToBackend(true);
   scheduleDesktopLayoutSyncAfterZoom();
@@ -28862,6 +29004,17 @@ async function bootstrap(): Promise<void> {
       }
     },
     true
+  );
+  document.addEventListener(
+    "wheel",
+    (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && target.closest?.(".wx-list-scroll, .mobile-im-scroll")) {
+        hasDoneInitialActiveScroll = true;
+        pendingScrollToAccount = null;
+      }
+    },
+    { passive: true, capture: true }
   );
   document.addEventListener(
     "scroll",

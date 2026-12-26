@@ -1859,4 +1859,5 @@ export const indonesian: Readonly<Record<string, string>> = {
   "Template title cannot be empty": "Judul templat tidak boleh kosong",
   "Template text cannot be empty": "Teks templat tidak boleh kosong",
   "No active input found — template copied to clipboard": "Input aktif tidak ditemukan — templat disalin ke papan klip",
+  "WebView offline": "WebView offline",
 };
