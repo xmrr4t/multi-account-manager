@@ -2095,6 +2095,23 @@ async fn delete_prompt_template(
 }
 
 #[tauri::command]
+async fn insert_text_active_webview(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  text: String,
+) -> Result<bool, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman manajemen akun yang dapat menyisipkan teks ke WebView".to_string());
+  }
+  mgr
+    .insert_text_active_webview(&app, &provider_id, &uuid, &text)
+    .await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn upsert_note(
   app: AppHandle,
@@ -4315,6 +4332,7 @@ pub fn run() {
       delete_direct_chat_topic,
       save_prompt_template,
       delete_prompt_template,
+      insert_text_active_webview,
       upsert_note,
       delete_note,
       export_note_markdown,

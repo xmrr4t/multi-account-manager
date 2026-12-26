@@ -2704,6 +2704,55 @@ impl SessionManager {
     }
   }
 
+  pub async fn insert_text_active_webview(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    text: &str,
+  ) -> Result<bool, String> {
+    let provider_id =
+      ProviderId::parse(raw_provider).ok_or_else(|| "ID layanan tidak valid".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    let key = AccountKey {
+      provider_id,
+      uuid,
+    };
+
+    #[cfg(desktop)]
+    {
+      let label = {
+        let locked = self.inner.lock().await;
+        locked
+          .warm_pool
+          .get(&key)
+          .map(|entry| entry.webview_label.clone())
+      };
+      let Some(label) = label else {
+        return Ok(false);
+      };
+      let Some(wv) = app.get_webview(&label) else {
+        return Ok(false);
+      };
+      let _ = wv.set_focus();
+      let js = build_insert_text_at_cursor_js(text);
+      let res = Self::eval_json_callback(&wv, &js).await;
+      Ok(
+        res
+          .as_ref()
+          .and_then(|v| v.get("ok"))
+          .and_then(|v| v.as_bool())
+          == Some(true),
+      )
+    }
+
+    #[cfg(not(desktop))]
+    {
+      let _ = (app, key, text);
+      Ok(false)
+    }
+  }
+
   pub async fn reload_account(
     self: &Arc<Self>,
     app: &AppHandle,

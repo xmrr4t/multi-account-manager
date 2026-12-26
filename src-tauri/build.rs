@@ -76,6 +76,7 @@ const APP_COMMANDS: &[&str] = &[
   "delete_direct_chat_topic",
   "save_prompt_template",
   "delete_prompt_template",
+  "insert_text_active_webview",
   "upsert_note",
   "delete_note",
   "export_note_markdown",

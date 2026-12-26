@@ -764,6 +764,14 @@ type ModalMode =
       shortcutDraft: string;
       titleDraft: string;
       contentDraft: string;
+      searchQuery?: string;
+      insertTarget?: {
+        mode: "direct" | "web";
+        providerId: ProviderId;
+        uuid: string;
+        selectionStart?: number;
+        selectionEnd?: number;
+      } | null;
       saving?: boolean;
       error?: string;
     }
@@ -1898,7 +1906,56 @@ let groupSearchOpen = false;
 let groupSearchQuery = "";
 let groupRoundExpanded = false;
 const cueDirectDrafts: Record<string, string> = {};
+const directInputSelections: Record<string, { start: number; end: number }> = {};
 const directAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
+
+function buildAutoTemplateShortcut(
+  title: string,
+  existing: PromptTemplate[],
+  editingId: string | null
+): string {
+  const baseRaw = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 18);
+  const base = baseRaw || "tpl";
+  const used = new Set(
+    existing
+      .filter((item) => item.id !== editingId)
+      .map((item) => item.shortcut.toLowerCase())
+  );
+  if (!used.has(base)) return base;
+  for (let i = 2; i <= 999; i += 1) {
+    const suffix = `-${i}`;
+    const candidate = `${base.slice(0, Math.max(1, 24 - suffix.length))}${suffix}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `tpl-${Date.now().toString(36).slice(-6)}`;
+}
+
+function renderMuseTemplatesButton(
+  state: ManagerSnapshot,
+  mode: "direct" | "web",
+  acc: AccountRecord
+): string {
+  const count = (state.promptTemplates ?? []).length;
+  return `
+    <button
+      id="muse-message-templates-btn"
+      class="wx-muse-tpl-btn"
+      data-muse-tpl-mode="${mode}"
+      data-provider-id="${escapeHtml(acc.providerId)}"
+      data-account-uuid="${escapeHtml(acc.uuid)}"
+      title="${tHtml("Message templates — paste into active insertion point")}"
+      type="button"
+    >
+      ${ICON_TEMPLATE}
+      <span>${tHtml("Templates")}</span>
+      ${count > 0 ? `<span class="wx-muse-tpl-count">${count}</span>` : ""}
+    </button>
+  `;
+}
 
 type ProviderLogoSpec = { src: string; fullBleed: boolean; monoDark?: boolean };
 
@@ -5600,6 +5657,45 @@ function renderDesktopNotesTab(state: ManagerSnapshot, query: string): string {
   `;
 }
 
+function renderMuseWebviewStatusStrip(state: ManagerSnapshot): string {
+  const museAccounts = state.accounts.filter((a) => a.providerId === "muse");
+  const warmMuseUuids = new Set(
+    state.warmAccounts
+      .filter((k) => k.providerId === "muse")
+      .map((k) => k.uuid)
+  );
+  let aliveCount = 0;
+  for (const acc of museAccounts) {
+    if (warmMuseUuids.has(acc.uuid)) {
+      aliveCount += 1;
+    }
+  }
+  const offlineCount = museAccounts.length - aliveCount;
+  const maxWarm = Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10));
+  const summaryTip = t(
+    "Muse WebView status: {0} alive in memory, {1} offline ({2} total · max keep-alive {3})",
+    String(aliveCount),
+    String(offlineCount),
+    String(museAccounts.length),
+    String(maxWarm)
+  );
+  return `
+    <div class="wx-muse-webview-bar" title="${escapeHtml(summaryTip)}">
+      <span class="wx-muse-webview-label">WebView</span>
+      <div class="wx-muse-webview-pills">
+        <span class="wx-muse-webview-pill alive">
+          <span class="wx-muse-webview-dot" aria-hidden="true"></span>
+          <span>${tHtml("Alive: {0}", String(aliveCount))}</span>
+        </span>
+        <span class="wx-muse-webview-pill offline">
+          <span class="wx-muse-webview-dot" aria-hidden="true"></span>
+          <span>${tHtml("Offline: {0}", String(offlineCount))}</span>
+        </span>
+      </div>
+    </div>
+  `;
+}
+
 function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInfo): string {
   const extTab = findDesktopExtensionTab(desktopTab);
   const extCtx = extTab ? buildDesktopExtensionContext(state) : null;
@@ -5626,6 +5722,11 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
             ? t("Search notes by title, content, or tag...")
             : t("Search pools…");
 
+  const effectiveChatFilter =
+    desktopTab === "chats"
+      ? resolveEffectiveChatFilter(buildChatPlatformFilterPills(state))
+      : null;
+
   let plusTitle = t("Quick Add");
   if (extTab && extCtx) {
     plusTitle = t(extTab.plusTitle(extCtx));
@@ -5633,14 +5734,13 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
     plusTitle = t("New Note");
   } else if (desktopTab === "pools") {
     plusTitle = t("New proxy pool");
-  } else if (desktopTab === "chats") {
-    const effective = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
-    if (effective === "group") {
+  } else if (desktopTab === "chats" && effectiveChatFilter) {
+    if (effectiveChatFilter === "group") {
       plusTitle = t("New group chat");
-    } else if (effective === "external") {
+    } else if (effectiveChatFilter === "external") {
       plusTitle = t("Manage API / CLI agents");
-    } else if (effective !== "all") {
-      const targetProv = state.providers.find((p) => p.id === effective);
+    } else if (effectiveChatFilter !== "all") {
+      const targetProv = state.providers.find((p) => p.id === effectiveChatFilter);
       plusTitle = targetProv
         ? t("Add {0} account", localizeProviderShortName(targetProv))
         : t("Add account");
@@ -5662,6 +5762,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
         }
         <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${escapeHtml(plusTitle)}" type="button">${ICON_PLUS}</button>
       </div>
+      ${effectiveChatFilter === "muse" ? renderMuseWebviewStatusStrip(state) : ""}
       ${renderDesktopQuickMenu(state)}
       ${renderConflictsHtml(state)}
       <div class="wx-list-scroll account-list">
@@ -6068,7 +6169,11 @@ function renderDesktopStageArea(
             <span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>
             <span class="wx-stage-title">${escapeHtml(localizeAccountAlias(activeAcc.alias))}</span>
             <span class="wx-brand-tag">${escapeHtml(localizeProviderShortName(prov))}</span>
-            ${modeHtml}
+            ${
+              activeAcc.providerId === "muse"
+                ? `<div class="wx-mode-tools">${modeHtml}${renderMuseTemplatesButton(state, "web", activeAcc)}</div>`
+                : modeHtml
+            }
             ${
               presence.state === "limited"
                 ? `<button class="wx-limit-switch-btn" data-smart-switch-provider="${escapeHtml(activeAcc.providerId)}" type="button" title="${tHtml("This account is at its limit. Switch to an account with quota left.")}">${tHtml("At limit{0} · Smart switch", presence.resetText ? ` · ${escapeHtml(presence.resetText)}` : "")}</button>`
@@ -11417,30 +11522,54 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   if (modal.kind === "prompt-templates") {
     const tModal = modal;
     const saving = Boolean(tModal.saving);
+    const hasInsertTarget = Boolean(tModal.insertTarget);
     const templates: PromptTemplate[] = state.promptTemplates ?? [];
+    const searchQ = (tModal.searchQuery ?? "").trim().toLowerCase();
+    const filteredTemplates = searchQ
+      ? templates.filter(
+          (item) =>
+            item.title.toLowerCase().includes(searchQ) ||
+            item.content.toLowerCase().includes(searchQ) ||
+            item.shortcut.toLowerCase().includes(searchQ)
+        )
+      : templates;
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
-          <div class="modal-title">${tHtml("Prompt shortcuts")}</div>
-          <div class="modal-desc">${tHtml("In a direct or group chat, type")} <code>/</code> ${tHtml("to find a prompt by its shortcut and insert it.")}</div>
+          <div class="modal-title">${hasInsertTarget ? tHtml("Message templates") : tHtml("Prompt shortcuts")}</div>
+          <div class="modal-desc">${
+            hasInsertTarget
+              ? tHtml("Click Paste to insert template text at the active cursor position, or add multiple templates below.")
+              : `${tHtml("In a direct or group chat, type")} <code>/</code> ${tHtml("to find a prompt by its shortcut and insert it.")}`
+          }</div>
+          ${
+            templates.length > 0 || searchQ
+              ? `<input id="tpl-search-input" class="modal-input tpl-search-input" type="search" placeholder="${tHtml("Search templates by title or text…")}" aria-label="${tHtml("Search templates")}" value="${escapeHtml(tModal.searchQuery ?? "")}" ${saving ? "disabled" : ""} />`
+              : ""
+          }
           <div class="tpl-list">
             ${
-              templates.length === 0
-                ? `<div class="modal-hint">${tHtml("No templates yet. Add one below.")}</div>`
-                : templates
+              filteredTemplates.length === 0
+                ? `<div class="modal-hint">${searchQ ? tHtml("No matching templates") : tHtml("No templates yet. Add one below.")}</div>`
+                : filteredTemplates
                     .map(
-                      (t) => `
-                    <div class="tpl-item">
+                      (tpl) => `
+                    <div class="tpl-item ${tModal.editingId === tpl.id ? "is-editing" : ""}">
                       <div class="tpl-item-main">
                         <div class="tpl-item-head">
-                          <code class="tpl-shortcut">/${escapeHtml(t.shortcut)}</code>
-                          <span class="tpl-title">${escapeHtml(t.title)}</span>
+                          <span class="tpl-title">${escapeHtml(tpl.title)}</span>
+                          <code class="tpl-shortcut">/${escapeHtml(tpl.shortcut)}</code>
                         </div>
-                        <div class="tpl-preview">${escapeHtml(t.content)}</div>
+                        <div class="tpl-preview">${escapeHtml(tpl.content)}</div>
                       </div>
                       <div class="tpl-item-ops">
-                        <button class="mini-btn" data-edit-tpl-id="${escapeHtml(t.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Edit")}</button>
-                        <button class="mini-btn danger" data-delete-tpl-id="${escapeHtml(t.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Delete")}</button>
+                        ${
+                          hasInsertTarget
+                            ? `<button class="mini-btn primary-text tpl-paste-btn" data-insert-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Paste")}</button>`
+                            : ""
+                        }
+                        <button class="mini-btn" data-edit-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Edit")}</button>
+                        <button class="mini-btn danger" data-delete-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Delete")}</button>
                       </div>
                     </div>
                   `
@@ -11450,16 +11579,16 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <div class="skill-editor-box">
             <div class="ext-form-head">
-              <span class="skill-editor-title">${tModal.editingId ? t("Edit template") : t("New template")}</span>
+              <span class="skill-editor-title">${tModal.editingId ? t("Edit template") : t("Add new template")}</span>
             </div>
             <div class="sync-inline-row">
-              <input id="tpl-shortcut-input" class="modal-input" maxlength="24" placeholder="${tHtml("Shortcut (e.g. sum / tr / code)")}" value="${escapeHtml(tModal.shortcutDraft)}" ${saving ? "disabled" : ""} />
-              <input id="tpl-title-input" class="modal-input" maxlength="40" placeholder="${tHtml("Template name (e.g. Summarize key points)")}" value="${escapeHtml(tModal.titleDraft)}" ${saving ? "disabled" : ""} />
+              <input id="tpl-title-input" class="modal-input" maxlength="80" placeholder="${tHtml("Title (e.g. Greeting / Follow-up)")}" aria-label="${tHtml("Template title")}" value="${escapeHtml(tModal.titleDraft)}" ${saving ? "disabled" : ""} />
+              <input id="tpl-shortcut-input" class="modal-input tpl-shortcut-input" maxlength="24" placeholder="${tHtml("Shortcut (optional)")}" aria-label="${tHtml("Template shortcut")}" value="${escapeHtml(tModal.shortcutDraft)}" ${saving ? "disabled" : ""} />
             </div>
-            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="2000" placeholder="${tHtml("Enter the prompt text…")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
+            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="4000" placeholder="${tHtml("Enter template text to paste…")}" aria-label="${tHtml("Template text")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
             <div class="skill-editor-actions">
               ${tModal.editingId ? `<button id="tpl-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Cancel editing")}</button>` : ""}
-              <button id="tpl-save-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("Saving...") : tModal.editingId ? t("Save changes") : t("+ New template")}</button>
+              <button id="tpl-save-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("Saving...") : tModal.editingId ? t("Save changes") : t("+ Add template")}</button>
             </div>
           </div>
           ${tModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(tModal.error))}</div>` : ""}
@@ -14083,7 +14212,7 @@ function renderNativeDirectStageCard(
     `;
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
-    const modeSegHtml = !canSwitchWebView
+    const rawModeSegHtml = !canSwitchWebView
       ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} direct connection", isCue ? "Cue" : isDot ? "Dot" : t("Xiaodou"))}">${tHtml("⚡ Direct")}</span>`
       : `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("Switch chat mode")}">
@@ -14091,6 +14220,10 @@ function renderNativeDirectStageCard(
           <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("Switch to isolated web mode")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("Web")}</button>
         </div>
       `;
+    const modeSegHtml =
+      acc.providerId === "muse"
+        ? `<div class="wx-mode-tools">${rawModeSegHtml}${renderMuseTemplatesButton(state, "direct", acc)}</div>`
+        : rawModeSegHtml;
     const quotaPillHtml =
       presence.state === "limited"
         ? `<span class="wx-stage-quota-pill critical">${tHtml("At limit{0}", presence.resetText ? ` · ${escapeHtml(presence.resetText)}` : "")}</span>`
@@ -16392,6 +16525,7 @@ function render(): void {
     "custom-site-short",
     "custom-site-url",
     "custom-site-hosts",
+    "tpl-search-input",
     "tpl-shortcut-input",
     "tpl-title-input",
     "tpl-content-input",
@@ -23259,10 +23393,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
 
     autoResizeComposerTextarea(cueDirectInput);
+    const saveCueDirectSelection = () => {
+      if (!cueDirectInput) return;
+      const len = cueDirectInput.value.length;
+      directInputSelections[activeDraftKey] = {
+        start: cueDirectInput.selectionStart ?? len,
+        end: cueDirectInput.selectionEnd ?? len,
+      };
+    };
     cueDirectInput?.addEventListener("input", () => {
       cueDirectDrafts[activeDraftKey] = cueDirectInput.value;
+      saveCueDirectSelection();
       autoResizeComposerTextarea(cueDirectInput);
     });
+    cueDirectInput?.addEventListener("keyup", saveCueDirectSelection);
+    cueDirectInput?.addEventListener("mouseup", saveCueDirectSelection);
+    cueDirectInput?.addEventListener("select", saveCueDirectSelection);
+    cueDirectInput?.addEventListener("blur", saveCueDirectSelection);
     const handleDirectPaste = (e: ClipboardEvent) => {
       const pasted = extractClipboardFiles(e.clipboardData);
       if (pasted.length > 0) {
@@ -26880,7 +27027,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   };
 
-  const openPromptTemplatesModal = async () => {
+  const openPromptTemplatesModal = async (
+    insertTarget?: {
+      mode: "direct" | "web";
+      providerId: ProviderId;
+      uuid: string;
+      selectionStart?: number;
+      selectionEnd?: number;
+    } | null
+  ) => {
     if (modal.kind !== "none") return;
     await setModal({
       kind: "prompt-templates",
@@ -26888,8 +27043,45 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       shortcutDraft: "",
       titleDraft: "",
       contentDraft: "",
+      searchQuery: "",
+      insertTarget: insertTarget ?? null,
     });
   };
+
+  document.querySelector<HTMLButtonElement>("#muse-message-templates-btn")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const mode = btn.dataset.museTplMode === "web" ? "web" : "direct";
+    const providerId = btn.dataset.providerId || "muse";
+    const uuid = btn.dataset.accountUuid || "";
+    if (!uuid) return;
+    if (mode === "direct") {
+      const draftKey = `${providerId}:${uuid}`;
+      const inputEl = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
+      const curVal = cueDirectDrafts[draftKey] ?? inputEl?.value ?? "";
+      const savedSel = directInputSelections[draftKey];
+      const selectionStart =
+        inputEl && document.activeElement === inputEl
+          ? (inputEl.selectionStart ?? curVal.length)
+          : (savedSel?.start ?? curVal.length);
+      const selectionEnd =
+        inputEl && document.activeElement === inputEl
+          ? (inputEl.selectionEnd ?? selectionStart)
+          : (savedSel?.end ?? selectionStart);
+      void openPromptTemplatesModal({
+        mode: "direct",
+        providerId,
+        uuid,
+        selectionStart,
+        selectionEnd,
+      });
+      return;
+    }
+    void openPromptTemplatesModal({
+      mode: "web",
+      providerId,
+      uuid,
+    });
+  });
 
   document.querySelector("#open-dashboard-btn")?.addEventListener("click", () => {
     void openDashboardModal();
@@ -27291,6 +27483,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#tpl-search-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "prompt-templates") {
+      modal.searchQuery = (ev.currentTarget as HTMLInputElement).value;
+      render();
+    }
+  });
   document.querySelector<HTMLInputElement>("#tpl-shortcut-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "prompt-templates") modal.shortcutDraft = (ev.currentTarget as HTMLInputElement).value;
   });
@@ -27299,6 +27497,59 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector<HTMLTextAreaElement>("#tpl-content-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "prompt-templates") modal.contentDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-insert-tpl-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "prompt-templates" || cur.saving || !cur.insertTarget) return;
+      const tpl = (state.promptTemplates ?? []).find((item) => item.id === btn.dataset.insertTplId);
+      if (!tpl) return;
+      const target = cur.insertTarget;
+      await setModal({ kind: "none" });
+      if (target.mode === "direct") {
+        const draftKey = `${target.providerId}:${target.uuid}`;
+        const curText = cueDirectDrafts[draftKey] ?? "";
+        const start = Math.max(0, Math.min(curText.length, target.selectionStart ?? curText.length));
+        const end = Math.max(start, Math.min(curText.length, target.selectionEnd ?? start));
+        const nextVal = curText.slice(0, start) + tpl.content + curText.slice(end);
+        const nextCaret = start + tpl.content.length;
+        cueDirectDrafts[draftKey] = nextVal;
+        directInputSelections[draftKey] = { start: nextCaret, end: nextCaret };
+        rerenderPreservingScroll();
+        requestAnimationFrame(() => {
+          const inputEl = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
+          if (inputEl) {
+            inputEl.value = nextVal;
+            inputEl.focus();
+            inputEl.setSelectionRange(nextCaret, nextCaret);
+            autoResizeComposerTextarea(inputEl);
+          }
+        });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      let inserted = false;
+      try {
+        inserted = await invoke<boolean>("insert_text_active_webview", {
+          providerId: target.providerId,
+          uuid: target.uuid,
+          text: tpl.content,
+        });
+      } catch {
+        inserted = false;
+      }
+      if (!inserted) {
+        try {
+          await navigator.clipboard.writeText(tpl.content);
+        } catch {
+          // ignore clipboard permission fallback error
+        }
+        if (snapshot) {
+          snapshot.notice = t("No active input found — template copied to clipboard");
+          rerenderPreservingScroll();
+        }
+      }
+    });
   });
   document.querySelector("#tpl-cancel-edit-btn")?.addEventListener("click", () => {
     if (modal.kind !== "prompt-templates" || modal.saving) return;
@@ -27352,15 +27603,30 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#tpl-save-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "prompt-templates" || cur.saving) return;
+    const cleanTitle = cur.titleDraft.trim();
+    const cleanContent = cur.contentDraft.trim();
+    if (!cleanTitle) {
+      cur.error = t("Template title cannot be empty");
+      render();
+      return;
+    }
+    if (!cleanContent) {
+      cur.error = t("Template text cannot be empty");
+      render();
+      return;
+    }
+    const cleanShortcut =
+      cur.shortcutDraft.trim() ||
+      buildAutoTemplateShortcut(cleanTitle, state.promptTemplates ?? [], cur.editingId);
     cur.saving = true;
     cur.error = undefined;
     render();
     try {
       snapshot = await invoke<ManagerSnapshot>("save_prompt_template", {
         id: cur.editingId,
-        shortcut: cur.shortcutDraft.trim(),
-        title: cur.titleDraft.trim(),
-        content: cur.contentDraft.trim(),
+        shortcut: cleanShortcut,
+        title: cleanTitle,
+        content: cleanContent,
       });
       if (modal === cur) {
         cur.editingId = null;

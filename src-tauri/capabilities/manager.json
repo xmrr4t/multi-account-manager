@@ -84,6 +84,7 @@
     "allow-delete-direct-chat-topic",
     "allow-save-prompt-template",
     "allow-delete-prompt-template",
+    "allow-insert-text-active-webview",
     "allow-upsert-note",
     "allow-delete-note",
     "allow-export-note-markdown",

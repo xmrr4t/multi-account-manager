@@ -4835,7 +4835,7 @@ impl SessionManager {
       .take(24)
       .collect::<String>()
       .to_ascii_lowercase();
-    let title = raw_title.trim().chars().take(40).collect::<String>();
+    let title = raw_title.trim().chars().take(80).collect::<String>();
     let content = raw_content.trim().chars().take(4000).collect::<String>();
     if shortcut.is_empty() {
       return Err("Perintah pintasan tidak boleh kosong".to_string());

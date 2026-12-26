@@ -7935,6 +7935,102 @@ body,
   background: transparent;
 }
 
+.wx-muse-webview-bar {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--wx-list-bg);
+  border-bottom: 1px solid var(--wx-border);
+  flex-shrink: 0;
+  min-height: 28px;
+}
+
+.wx-muse-webview-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wx-text-muted);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wx-muse-webview-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wx-muse-webview-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wx-muse-webview-pill.alive {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+
+.wx-muse-webview-pill.offline {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+}
+
+:root[data-theme="dark"] .wx-muse-webview-pill.alive {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+}
+
+:root[data-theme="dark"] .wx-muse-webview-pill.offline {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.wx-muse-webview-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.wx-muse-webview-pill.alive .wx-muse-webview-dot {
+  background: currentColor;
+}
+
+.wx-muse-webview-pill.offline .wx-muse-webview-dot {
+  background: transparent;
+  border: 1.5px solid currentColor;
+}
+
+@container (max-width: 220px) {
+  .wx-muse-webview-label {
+    display: none;
+  }
+
+  .wx-muse-webview-pills {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+:root[data-density="compact"] .wx-muse-webview-bar {
+  padding: 4px 10px;
+  min-height: 24px;
+}
+
 .wx-chat-filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -9678,7 +9774,8 @@ body,
 }
 
 .wx-desktop .cue-direct-identity .wx-stage-mode-pill,
-.wx-desktop .cue-direct-identity .wx-mode-seg {
+.wx-desktop .cue-direct-identity .wx-mode-seg,
+.wx-desktop .cue-direct-identity .wx-mode-tools {
   flex-shrink: 0;
 }
 
@@ -9717,6 +9814,64 @@ body,
 .wx-hdr-presence.limited,
 .wx-hdr-presence.offline {
   background: #ef4444;
+}
+
+.wx-mode-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wx-muse-tpl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--wx-border);
+  background: var(--wx-input-bg);
+  color: var(--wx-text-sub);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.wx-muse-tpl-btn:hover {
+  background: var(--wx-card-bg);
+  color: var(--wx-text);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--wx-border));
+}
+
+.wx-muse-tpl-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.wx-muse-tpl-btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.wx-muse-tpl-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .wx-mode-seg {
@@ -11247,6 +11402,23 @@ body.wx-col-resizing * {
   text-overflow: ellipsis;
   white-space: nowrap;
   margin-top: 2px;
+}
+
+.tpl-item.is-editing {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--wx-border));
+  background: color-mix(in srgb, var(--primary) 6%, var(--wx-card-bg));
+}
+
+.tpl-search-input {
+  margin-bottom: 2px;
+}
+
+.tpl-shortcut-input {
+  max-width: 165px;
+}
+
+.tpl-paste-btn {
+  font-weight: 600;
 }
 
 .tpl-item-ops {
@@ -13008,7 +13180,8 @@ body.wx-col-resizing * {
 
 /* No glass-on-glass: inner headers/cards use subtle flat tint without second blur */
 .wx-desktop .wx-stage-header,
-.wx-desktop .wx-search-bar {
+.wx-desktop .wx-search-bar,
+.wx-desktop .wx-muse-webview-bar {
   background: var(--lg-item-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

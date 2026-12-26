@@ -2309,6 +2309,73 @@ __MAM_AUTO_APPROVE_WATCHER__
         return null;
       };
     }
+
+    if (!window.__mamInsertionTrackerInstalled) {
+      window.__mamInsertionTrackerInstalled = true;
+      const isEditableTarget = (el) => {
+        if (!el || el.nodeType !== 1) return false;
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'TEXTAREA') return !el.disabled && !el.readOnly;
+        if (tag === 'INPUT') {
+          const tp = (el.getAttribute('type') || 'text').toLowerCase();
+          if (/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(tp)) return false;
+          return !el.disabled && !el.readOnly;
+        }
+        if (el.isContentEditable || el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox') {
+          return el.getAttribute('contenteditable') !== 'false' && el.getAttribute('aria-disabled') !== 'true';
+        }
+        return false;
+      };
+      const resolveEditable = (node) => {
+        let cur = node && node.nodeType === 3 ? node.parentElement : node;
+        while (cur && cur.nodeType === 1) {
+          if (isEditableTarget(cur)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      };
+      const getDeepActiveEl = () => {
+        let el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+          el = el.shadowRoot.activeElement;
+        }
+        return el;
+      };
+      const recordInsertionPoint = (candidate) => {
+        try {
+          const target = resolveEditable(candidate) || resolveEditable(getDeepActiveEl());
+          if (!target) return;
+          const tag = (target.tagName || '').toUpperCase();
+          if (tag === 'TEXTAREA' || tag === 'INPUT') {
+            const val = typeof target.value === 'string' ? target.value : '';
+            const start = typeof target.selectionStart === 'number' ? target.selectionStart : val.length;
+            const end = typeof target.selectionEnd === 'number' ? target.selectionEnd : start;
+            window.__mamLastInsertionPoint = { el: target, kind: 'value', start, end, ts: Date.now() };
+          } else {
+            let range = null;
+            const sel = window.getSelection ? window.getSelection() : null;
+            if (sel && sel.rangeCount > 0) {
+              const r = sel.getRangeAt(0);
+              if (target.contains(r.startContainer) && target.contains(r.endContainer)) {
+                range = r.cloneRange();
+              }
+            }
+            window.__mamLastInsertionPoint = { el: target, kind: 'ce', range, ts: Date.now() };
+          }
+        } catch (_) {}
+      };
+      document.addEventListener('focusin', (e) => recordInsertionPoint(e.target), true);
+      document.addEventListener('keyup', (e) => recordInsertionPoint(e.target), true);
+      document.addEventListener('mouseup', (e) => recordInsertionPoint(e.target), true);
+      document.addEventListener('input', (e) => recordInsertionPoint(e.target), true);
+      document.addEventListener('selectionchange', () => {
+        try {
+          const sel = window.getSelection ? window.getSelection() : null;
+          if (sel && sel.anchorNode) recordInsertionPoint(sel.anchorNode);
+          else recordInsertionPoint(null);
+        } catch (_) {}
+      }, true);
+    }
   } catch (_) {}
 })();"#;
 
@@ -6072,5 +6139,210 @@ pub(super) fn build_group_sync_latest_js(
     .replace("__ADAPTER__", &adapter_json)
     .replace("__QUERY__", &query_json)
     .replace("__MATCH_ORIGINAL__", if match_original { "true" } else { "false" })
+}
+
+#[cfg(desktop)]
+pub(super) fn build_insert_text_at_cursor_js(text: &str) -> String {
+  let text_json = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
+  r#"(() => {
+  try {
+    const insertText = __INSERT_TEXT__;
+    if (typeof insertText !== 'string' || !insertText.length) {
+      return JSON.stringify({ ok: false, error: 'empty' });
+    }
+    const isEditable = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA') return !el.disabled && !el.readOnly;
+      if (tag === 'INPUT') {
+        const tp = (el.getAttribute('type') || 'text').toLowerCase();
+        if (/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(tp)) return false;
+        return !el.disabled && !el.readOnly;
+      }
+      if (el.isContentEditable || el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox') {
+        return el.getAttribute('contenteditable') !== 'false' && el.getAttribute('aria-disabled') !== 'true';
+      }
+      return false;
+    };
+    const isVisible = (el) => {
+      if (!el || !el.isConnected) return false;
+      const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (st && (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0)) {
+        return false;
+      }
+      const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return Boolean(r && r.width > 4 && r.height > 4);
+    };
+    const resolveEditable = (node) => {
+      let cur = node && node.nodeType === 3 ? node.parentElement : node;
+      while (cur && cur.nodeType === 1) {
+        if (isEditable(cur)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+    const getDeepActive = () => {
+      let el = document.activeElement;
+      while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+      }
+      return el;
+    };
+
+    const saved = window.__mamLastInsertionPoint || null;
+    let target = resolveEditable(getDeepActive());
+    if (target && !isVisible(target)) target = null;
+    if (!target && saved && saved.el && isEditable(saved.el) && isVisible(saved.el)) {
+      target = saved.el;
+    }
+    if (!target) {
+      const candidates = Array.from(
+        document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"], input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"])')
+      ).filter((el) => isEditable(el) && isVisible(el));
+      candidates.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        return rb.bottom - ra.bottom;
+      });
+      target = candidates[0] || null;
+    }
+    if (!target) {
+      return JSON.stringify({ ok: false, error: 'no_target' });
+    }
+
+    target.focus();
+    const tag = (target.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'INPUT') {
+      const beforeVal = typeof target.value === 'string' ? target.value : '';
+      let start = beforeVal.length;
+      let end = beforeVal.length;
+      if (saved && saved.el === target && typeof saved.start === 'number') {
+        start = Math.max(0, Math.min(beforeVal.length, saved.start));
+        end = Math.max(start, Math.min(beforeVal.length, typeof saved.end === 'number' ? saved.end : start));
+      } else if (typeof target.selectionStart === 'number') {
+        start = Math.max(0, Math.min(beforeVal.length, target.selectionStart));
+        end = Math.max(start, Math.min(beforeVal.length, typeof target.selectionEnd === 'number' ? target.selectionEnd : start));
+      }
+      try {
+        target.setSelectionRange(start, end);
+      } catch (_) {}
+
+      const expectedVal = beforeVal.slice(0, start) + insertText + beforeVal.slice(end);
+      let execWorked = false;
+      try {
+        if (typeof document.execCommand === 'function') {
+          document.execCommand('insertText', false, insertText);
+          execWorked = target.value === expectedVal;
+        }
+      } catch (_) {}
+
+      if (!execWorked) {
+        const tracker = target._valueTracker;
+        if (tracker && typeof tracker.setValue === 'function') {
+          try { tracker.setValue(beforeVal); } catch (_) {}
+        }
+        const proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && typeof desc.set === 'function') {
+          desc.set.call(target, expectedVal);
+        } else {
+          target.value = expectedVal;
+        }
+        const nextCaret = start + insertText.length;
+        try {
+          target.setSelectionRange(nextCaret, nextCaret);
+        } catch (_) {}
+        try {
+          target.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: insertText }));
+        } catch (_) {
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const finalCaret = start + insertText.length;
+      window.__mamLastInsertionPoint = { el: target, kind: 'value', start: finalCaret, end: finalCaret, ts: Date.now() };
+      return JSON.stringify({ ok: true, kind: 'value' });
+    }
+
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel) {
+      let restored = false;
+      if (saved && saved.el === target && saved.range) {
+        try {
+          if (target.contains(saved.range.startContainer) && target.contains(saved.range.endContainer)) {
+            sel.removeAllRanges();
+            sel.addRange(saved.range.cloneRange());
+            restored = true;
+          }
+        } catch (_) {}
+      }
+      if (!restored) {
+        const hasInTarget = sel.rangeCount > 0 && target.contains(sel.getRangeAt(0).startContainer);
+        if (!hasInTarget) {
+          try {
+            const endRange = document.createRange();
+            endRange.selectNodeContents(target);
+            endRange.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(endRange);
+          } catch (_) {}
+        }
+      }
+    }
+
+    const readText = () => (target.innerText || target.textContent || '');
+    const beforeText = readText();
+    let inserted = false;
+    try {
+      if (typeof document.execCommand === 'function') {
+        document.execCommand('insertText', false, insertText);
+        inserted = readText() !== beforeText;
+      }
+    } catch (_) {}
+
+    if (!inserted) {
+      try {
+        if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', insertText);
+          target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+          inserted = readText() !== beforeText;
+        }
+      } catch (_) {}
+    }
+
+    if (!inserted && sel && sel.rangeCount > 0) {
+      try {
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const tn = document.createTextNode(insertText);
+        range.insertNode(tn);
+        range.setStartAfter(tn);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try {
+          target.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: insertText }));
+        } catch (_) {
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        inserted = true;
+      } catch (_) {}
+    }
+
+    let nextRange = null;
+    try {
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (target.contains(r.startContainer)) nextRange = r.cloneRange();
+      }
+    } catch (_) {}
+    window.__mamLastInsertionPoint = { el: target, kind: 'ce', range: nextRange, ts: Date.now() };
+    return JSON.stringify({ ok: inserted, kind: 'ce' });
+  } catch (err) {
+    return JSON.stringify({ ok: false, error: String(err) });
+  }
+})()"#
+    .replace("__INSERT_TEXT__", &text_json)
 }
 
