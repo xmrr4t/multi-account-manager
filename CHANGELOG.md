@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.6.0...v1.7.0) (2026-12-27)
+
+
+### Features
+
+* **group-chat:** add per-group timezone override and Muse forwarding ([b1a3d2a](https://github.com/xmrr4t/multi-account-manager/commit/b1a3d2a9bb66e26bcd181cd501b47240b8dc275d))
+
 ## [v1.6.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.5.0...v1.6.0) (2026-12-27)
 
 
