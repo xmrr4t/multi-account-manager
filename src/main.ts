@@ -28569,6 +28569,7 @@ function withBootTimeout<T>(promise: Promise<T>, ms: number, label: string): Pro
 
 function renderFatalBootstrapError(error: unknown): void {
   (window as unknown as { __mamAppMounted?: boolean }).__mamAppMounted = true;
+  void invoke("window_control", { action: "reveal" }).catch(() => {});
   const root = document.getElementById("app");
   const errText = String(error);
   logClientDiagnostic("ERROR", "bootstrap", errText);
@@ -29297,12 +29298,15 @@ async function bootstrap(): Promise<void> {
     snapshot.activeAccount ?? snapshot.switchingAccount ?? snapshot.lastCommitted
   );
   render();
-  requestAnimationFrame(() => {
-    flushPendingScrollToAccount();
-  });
   (window as unknown as { __mamAppMounted?: boolean }).__mamAppMounted = true;
   syncDesktopLeftPaneWidthToBackend(true);
   scheduleDesktopLayoutSyncAfterZoom();
+  requestAnimationFrame(() => {
+    flushPendingScrollToAccount();
+    requestAnimationFrame(() => {
+      void invoke("window_control", { action: "reveal" }).catch(() => {});
+    });
+  });
   void (async () => {
     await syncProLicenseStatus(Boolean(snapshot?.cloudAccount?.loggedIn));
     if (snapshot?.cloudAccount?.loggedIn) {

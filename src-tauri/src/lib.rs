@@ -56,6 +56,34 @@ static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(desktop)]
 static MANAGER_UI_MOUNTED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static MAIN_WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static PENDING_INITIAL_MAXIMIZE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(desktop)]
+fn desktop_window_bg_color(dark: bool) -> tauri::webview::Color {
+  if dark {
+    tauri::webview::Color(15, 20, 31, 255)
+  } else {
+    tauri::webview::Color(245, 247, 251, 255)
+  }
+}
+
+#[cfg(windows)]
+fn reveal_main_window_once(app: &AppHandle) {
+  if MAIN_WINDOW_SHOWN.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  let should_max = PENDING_INITIAL_MAXIMIZE.swap(false, Ordering::SeqCst);
+  if let Some(win) = app.get_window("main") {
+    if should_max {
+      let _ = win.maximize();
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+  }
+}
 
 #[cfg(desktop)]
 struct TrayItems {
@@ -86,6 +114,8 @@ struct DesktopWindowState {
   y: Option<i32>,
   #[serde(default)]
   maximized: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  dark: Option<bool>,
 }
 
 #[cfg(desktop)]
@@ -97,6 +127,7 @@ impl Default for DesktopWindowState {
       x: None,
       y: None,
       maximized: false,
+      dark: None,
     }
   }
 }
@@ -206,6 +237,23 @@ impl DesktopWindowStateManager {
   fn capture_and_persist(&self, win: &tauri::Window) {
     self.capture_from_window(win);
     self.persist();
+  }
+
+  fn set_effective_dark(&self, dark: bool) {
+    let changed = {
+      let Ok(mut st) = self.state.lock() else {
+        return;
+      };
+      if st.dark == Some(dark) {
+        false
+      } else {
+        st.dark = Some(dark);
+        true
+      }
+    };
+    if changed {
+      self.persist();
+    }
   }
 }
 
@@ -1610,6 +1658,10 @@ async fn set_app_theme(
 ) -> Result<(), String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman manajemen akun yang dapat mengubah tema aplikasi".to_string());
+  }
+  #[cfg(desktop)]
+  if let Some(win_state) = app.try_state::<Arc<DesktopWindowStateManager>>() {
+    win_state.set_effective_dark(effective_dark);
   }
   mgr.set_app_theme(&app, &mode, effective_dark).await
 }
@@ -3700,6 +3752,10 @@ async fn window_control(
       "close" => {
         win.close().map_err(|e| format!("Gagal menutup jendela: {e}"))?;
       }
+      "reveal" => {
+        #[cfg(windows)]
+        reveal_main_window_once(&app);
+      }
       _ => {}
     }
   }
@@ -3831,6 +3887,13 @@ pub fn run() {
       }
     }
     if let Some(win) = app.get_window("main") {
+      #[cfg(windows)]
+      {
+        MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+        if PENDING_INITIAL_MAXIMIZE.swap(false, Ordering::SeqCst) {
+          let _ = win.maximize();
+        }
+      }
       let _ = win.unminimize();
       let _ = win.show();
       let _ = win.set_focus();
@@ -3911,17 +3974,21 @@ pub fn run() {
         app.manage(Arc::clone(&win_state_mgr));
         let saved_win_state = win_state_mgr.snapshot();
 
+        let initial_bg = desktop_window_bg_color(saved_win_state.dark.unwrap_or(true));
         let main_window_builder = tauri::window::WindowBuilder::new(app, "main")
           .title(APP_TITLE)
           .inner_size(saved_win_state.width, saved_win_state.height)
           .min_inner_size(MIN_MAIN_WIDTH, MIN_MAIN_HEIGHT)
+          .background_color(initial_bg)
           .center();
         #[cfg(target_os = "macos")]
         let main_window_builder = main_window_builder
           .title_bar_style(tauri::TitleBarStyle::Overlay)
           .hidden_title(true);
         #[cfg(windows)]
-        let main_window_builder = main_window_builder.decorations(false);
+        let main_window_builder = main_window_builder
+          .decorations(false)
+          .visible(false);
         let main_window = main_window_builder.build()?;
         let (effective_w, effective_h) = if has_saved_window_state {
           let (w, h) = if let (Some(x), Some(y)) = (saved_win_state.x, saved_win_state.y) {
@@ -3951,7 +4018,12 @@ pub fn run() {
             )
           };
           if saved_win_state.maximized {
-            let _ = main_window.maximize();
+            #[cfg(windows)]
+            PENDING_INITIAL_MAXIMIZE.store(true, Ordering::SeqCst);
+            #[cfg(not(windows))]
+            {
+              let _ = main_window.maximize();
+            }
           }
           (w, h)
         } else {
@@ -3983,6 +4055,7 @@ pub fn run() {
         let build_manager_wv = |#[allow(unused_variables)] sw_mode: bool| {
           let builder =
             tauri::webview::WebviewBuilder::new("manager", tauri::WebviewUrl::App("index.html".into()))
+              .background_color(initial_bg)
               .disable_drag_drop_handler()
               .on_navigation(|url| {
                 url.as_str() == "about:blank"
@@ -4044,6 +4117,11 @@ pub fn run() {
         {
           platform::lock_windows_manager_webview_zoom(&_manager_wv, initial_zoom);
           platform::attach_windows_manager_recovery(&_manager_wv, win_sw_flag_path.clone());
+          let app_reveal = app.handle().clone();
+          tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+            reveal_main_window_once(&app_reveal);
+          });
           let app_wd = app.handle().clone();
           let mgr_wd = Arc::clone(&session_mgr);
           let wv_base_wd = win_wv_base_dir.clone();
@@ -4083,6 +4161,7 @@ pub fn run() {
             let safe_args = platform::windows_manager_webview_args(true);
             let safe_builder =
               tauri::webview::WebviewBuilder::new("manager", tauri::WebviewUrl::App("index.html".into()))
+                .background_color(initial_bg)
                 .disable_drag_drop_handler()
                 .data_directory(safe_dir)
                 .additional_browser_args(&safe_args)
@@ -4231,6 +4310,13 @@ pub fn run() {
           }
           #[cfg(desktop)]
           if let Some(win) = app_notif.get_window("main") {
+            #[cfg(windows)]
+            {
+              MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+              if PENDING_INITIAL_MAXIMIZE.swap(false, Ordering::SeqCst) {
+                let _ = win.maximize();
+              }
+            }
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();

@@ -364,7 +364,6 @@ impl SessionManager {
     mode: &str,
     effective_dark: bool,
   ) -> Result<(), String> {
-    let _ = effective_dark;
     #[cfg(desktop)]
     {
       let theme = match mode.trim() {
@@ -372,12 +371,18 @@ impl SessionManager {
         "dark" => Some(tauri::Theme::Dark),
         _ => None,
       };
+      let bg = if effective_dark {
+        tauri::webview::Color(15, 20, 31, 255)
+      } else {
+        tauri::webview::Color(245, 247, 251, 255)
+      };
       if let Some(main_win) = app.get_window("main") {
         let _ = main_win.set_theme(theme);
+        let _ = main_win.set_background_color(Some(bg));
       }
     }
     #[cfg(not(desktop))]
-    let _ = (app, mode);
+    let _ = (app, mode, effective_dark);
     Ok(())
   }
 

@@ -5,6 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/logos/app-logo.svg" />
     <title>Multi Account Manager</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("multi_account_manager_theme_mode");
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var theme =
+            mode === "dark" || mode === "light"
+              ? mode
+              : prefersDark
+                ? "dark"
+                : "light";
+          document.documentElement.dataset.theme = theme;
+        } catch (_) {}
+      })();
+    </script>
     <style>
       html, body {
         margin: 0;
@@ -15,10 +32,21 @@
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       }
       @media (prefers-color-scheme: dark) {
-        html, body {
-          background: #11151d;
+        html:not([data-theme="light"]),
+        html:not([data-theme="light"]) body {
+          background: #0f141f;
           color: #e6ecf5;
         }
+      }
+      html[data-theme="dark"],
+      html[data-theme="dark"] body {
+        background: #0f141f;
+        color: #e6ecf5;
+      }
+      html[data-theme="light"],
+      html[data-theme="light"] body {
+        background: #f5f7fb;
+        color: #0f172a;
       }
       .mam-boot-shell {
         min-height: 100vh;
@@ -79,6 +107,11 @@
         var bootErrors = [];
         function showFallback(reason) {
           if (window.__mamAppMounted) return;
+          try {
+            if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function") {
+              window.__TAURI_INTERNALS__.invoke("window_control", { action: "reveal" }).catch(function () {});
+            }
+          } catch (_) {}
           var shell = document.getElementById("mam-boot-shell");
           if (!shell) return;
           var ua = (navigator && navigator.userAgent) ? navigator.userAgent : "";
