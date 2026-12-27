@@ -1607,6 +1607,8 @@ pub struct GroupChatRecord {
   pub relay_templates: Vec<GroupRelayTemplate>,
   #[serde(default)]
   pub automation: GroupAutomationConfig,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timezone: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3438,6 +3440,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .get("automation")
         .and_then(|v| serde_json::from_value::<GroupAutomationConfig>(v.clone()).ok())
         .unwrap_or_default();
+      let timezone = item_obj
+        .get("timezone")
+        .and_then(|v| v.as_str())
+        .and_then(|s| crate::platform::parse_account_timezone(s).ok().flatten());
 
       group_chats.push(GroupChatRecord {
         id,
@@ -3458,6 +3464,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         task_cards,
         relay_templates,
         automation,
+        timezone,
       });
     }
   }

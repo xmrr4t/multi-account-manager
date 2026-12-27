@@ -734,6 +734,7 @@ export interface GroupChatRecord {
   taskCards?: GroupTaskCard[];
   relayTemplates?: GroupRelayTemplate[];
   automation?: GroupAutomationConfig;
+  timezone?: string | null;
 }
 
 export interface NoteRecord {

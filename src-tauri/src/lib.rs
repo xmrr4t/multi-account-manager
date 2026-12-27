@@ -3231,11 +3231,12 @@ async fn create_group_chat(
   webview: tauri::Webview,
   name: String,
   members: Vec<AccountKey>,
+  timezone: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman manajemen akun yang dapat membuat obrolan grup".to_string());
   }
-  mgr.create_group_chat(&app, name, members).await
+  mgr.create_group_chat(&app, name, members, timezone).await
 }
 
 #[tauri::command]
@@ -3246,11 +3247,12 @@ async fn update_group_chat(
   group_id: String,
   name: String,
   members: Vec<AccountKey>,
+  timezone: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman manajemen akun yang dapat mengedit obrolan grup".to_string());
   }
-  mgr.update_group_chat(&app, group_id, name, members).await
+  mgr.update_group_chat(&app, group_id, name, members, timezone).await
 }
 
 #[tauri::command]

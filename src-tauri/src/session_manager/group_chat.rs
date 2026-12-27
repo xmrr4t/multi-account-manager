@@ -485,6 +485,7 @@ impl SessionManager {
     app: &AppHandle,
     name: String,
     members: Vec<AccountKey>,
+    timezone: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let clean_name = name.trim();
     if clean_name.is_empty() {
@@ -493,6 +494,7 @@ impl SessionManager {
     if clean_name.chars().count() > 32 {
       return Err("Nama grup tidak boleh lebih dari 32 karakter".to_string());
     }
+    let clean_timezone = platform::parse_account_timezone(timezone.as_deref().unwrap_or(""))?;
 
     let next_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
     let (snap, final_name) = {
@@ -517,6 +519,7 @@ impl SessionManager {
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        timezone: clean_timezone,
       };
       let new_id = record.id.clone();
       let group_payload = Self::group_metadata_event_payload(&record);
@@ -553,6 +556,7 @@ impl SessionManager {
     group_id: String,
     name: String,
     members: Vec<AccountKey>,
+    timezone: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let clean_name = name.trim();
     if clean_name.is_empty() {
@@ -561,6 +565,7 @@ impl SessionManager {
     if clean_name.chars().count() > 32 {
       return Err("Nama grup tidak boleh lebih dari 32 karakter".to_string());
     }
+    let clean_timezone = platform::parse_account_timezone(timezone.as_deref().unwrap_or(""))?;
 
     let (snap, active_name) = {
       let mut locked = self.inner.lock().await;
@@ -575,10 +580,12 @@ impl SessionManager {
         Self::normalize_group_members(&locked, members, Some(&existing_members))?;
 
       let prev_name = locked.store.group_chats[idx].name.clone();
+      let prev_timezone = locked.store.group_chats[idx].timezone.clone();
       let prev_roles = locked.store.group_chats[idx].member_roles.clone();
       let prev_bindings = locked.store.group_chats[idx].thread_bindings.clone();
       let prev_commander = locked.store.group_chats[idx].commander.clone();
       locked.store.group_chats[idx].name = clean_name.to_string();
+      locked.store.group_chats[idx].timezone = clean_timezone;
       locked.store.group_chats[idx].members = valid_members.clone();
       locked.store.group_chats[idx]
         .member_roles
@@ -595,6 +602,7 @@ impl SessionManager {
       }
       if let Err(err) = locked.persist_metadata() {
         locked.store.group_chats[idx].name = prev_name;
+        locked.store.group_chats[idx].timezone = prev_timezone;
         locked.store.group_chats[idx].members = existing_members;
         locked.store.group_chats[idx].member_roles = prev_roles;
         locked.store.group_chats[idx].thread_bindings = prev_bindings;

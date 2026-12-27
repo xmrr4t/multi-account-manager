@@ -1591,11 +1591,13 @@ impl SessionManager {
     self.acquire_account_protocol_channel(key).await
   }
 
+  #[allow(clippy::too_many_arguments)]
   async fn send_muse_protocol_with_tracking(
     &self,
     key: &AccountKey,
     proxy_url: Option<&Url>,
     cookie_header: &str,
+    timezone: Option<&str>,
     prompt: &str,
     attachments: &[crate::protocol_client::DirectUploadAttachment],
     progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
@@ -1603,10 +1605,22 @@ impl SessionManager {
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let base_key = base_account_key(key);
     let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
-    {
+    let resolved_tz = {
       let mut locked = self.inner.lock().await;
       locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
-    }
+      timezone
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+          locked
+            .store
+            .accounts
+            .iter()
+            .find(|a| a.provider_id == base_key.provider_id && a.uuid == base_key.uuid)
+            .and_then(|a| a.timezone.clone())
+        })
+    };
     let muse_cfg = self.muse_auto_approve_cfg.read().unwrap().clone();
     let pick_fn = move |req: &DirectApprovalRequest| {
       pick_protocol_auto_approve_decision(&ProviderId::muse(), req, Some(&muse_cfg))
@@ -1619,6 +1633,7 @@ impl SessionManager {
     let res = Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
       proxy_url,
       cookie_header,
+      resolved_tz.as_deref(),
       prompt,
       attachments,
       progress_tx,
@@ -1650,10 +1665,16 @@ impl SessionManager {
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let base_key = base_account_key(key);
     let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
-    {
+    let resolved_tz = {
       let mut locked = self.inner.lock().await;
       locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
-    }
+      locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == base_key.provider_id && a.uuid == base_key.uuid)
+        .and_then(|a| a.timezone.clone())
+    };
     let muse_cfg = self.muse_auto_approve_cfg.read().unwrap().clone();
     let pick_fn = move |req: &DirectApprovalRequest| {
       pick_protocol_auto_approve_decision(&ProviderId::muse(), req, Some(&muse_cfg))
@@ -1668,6 +1689,7 @@ impl SessionManager {
       title,
       proxy_url,
       cookie_header,
+      resolved_tz.as_deref(),
       prompt,
       attachments,
       progress_tx,
@@ -1693,6 +1715,7 @@ impl SessionManager {
     bound_thread_url: Option<&str>,
     proxy_url: Option<&Url>,
     cookie_header: &str,
+    timezone: Option<&str>,
     prompt: &str,
     in_reply_to: Option<&str>,
     attachments: &[crate::protocol_client::DirectUploadAttachment],
@@ -1720,6 +1743,7 @@ impl SessionManager {
       bound_thread_url,
       proxy_url,
       cookie_header,
+      timezone,
       prompt,
       in_reply_to,
       attachments,

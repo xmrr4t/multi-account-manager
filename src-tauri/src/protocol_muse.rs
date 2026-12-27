@@ -7214,6 +7214,7 @@ pub async fn send_and_stream_reply(
   send_and_stream_reply_with_auto_approve(
     proxy_url,
     cookie_header,
+    None,
     prompt,
     attachments,
     progress_tx,
@@ -7223,9 +7224,11 @@ pub async fn send_and_stream_reply(
   .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn send_and_stream_reply_with_auto_approve(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
+  timezone: Option<&str>,
   prompt: &str,
   attachments: &[DirectUploadAttachment],
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
@@ -7236,6 +7239,7 @@ pub async fn send_and_stream_reply_with_auto_approve(
     proxy_url,
     cookie_header,
     None,
+    timezone,
     prompt,
     attachments,
     progress_tx,
@@ -7576,6 +7580,7 @@ pub async fn send_group_session_stream_reply(
   bound_thread_url: Option<&str>,
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
+  timezone: Option<&str>,
   prompt: &str,
   in_reply_to: Option<&str>,
   attachments: &[DirectUploadAttachment],
@@ -7604,6 +7609,7 @@ pub async fn send_group_session_stream_reply(
       proxy_url,
       cookie_header,
       Some(&bound_sid),
+      timezone,
       prompt,
       in_reply_to,
       attachments,
@@ -7643,6 +7649,7 @@ pub async fn send_group_session_stream_reply(
       proxy_url,
       cookie_header,
       Some(&sid),
+      timezone,
       prompt,
       in_reply_to,
       attachments,
@@ -7675,6 +7682,7 @@ pub async fn send_side_chat_stream_reply(
   title: &str,
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
+  timezone: Option<&str>,
   prompt: &str,
   attachments: &[DirectUploadAttachment],
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
@@ -7714,6 +7722,7 @@ pub async fn send_side_chat_stream_reply(
       proxy_url,
       cookie_header,
       Some(&sid),
+      timezone,
       prompt,
       None,
       attachments,
@@ -7740,10 +7749,12 @@ pub async fn send_side_chat_stream_reply(
   ProtocolOutcome::FallbackWebView("Gagal membangun ulang sesi obrolan samping Muse".to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_and_stream_reply_in_session(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   session_id: Option<&str>,
+  timezone: Option<&str>,
   prompt: &str,
   attachments: &[DirectUploadAttachment],
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
@@ -7770,6 +7781,7 @@ async fn send_and_stream_reply_in_session(
     proxy_url,
     cookie_header,
     session_id,
+    timezone,
     prompt,
     None,
     attachments,
@@ -7786,6 +7798,7 @@ async fn send_on_connected_muse(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   session_id: Option<&str>,
+  timezone: Option<&str>,
   prompt: &str,
   in_reply_to: Option<&str>,
   attachments: &[DirectUploadAttachment],
@@ -7873,6 +7886,9 @@ async fn send_on_connected_muse(
     }
     if let Some(reply_id) = in_reply_to.map(str::trim).filter(|s| !s.is_empty()) {
       chat_json["in_reply_to"] = serde_json::Value::String(reply_id.to_string());
+    }
+    if let Some(tz) = timezone.map(str::trim).filter(|s| !s.is_empty()) {
+      chat_json["timezone"] = serde_json::Value::String(tz.to_string());
     }
     let chat_body = chat_json.to_string();
     let stream_sid = conn.alloc_stream_id();

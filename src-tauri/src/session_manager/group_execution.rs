@@ -77,7 +77,13 @@ impl SessionManager {
                       .find(|p| p.agent_uid == aid)
                       .map(|p| format!("https://cue.im/chat/{}", p.session_uid))
                   });
-                Ok((true, proxy, acc.timezone.clone(), spec.info.entry_url, bound, group_name))
+                let effective_timezone = group_opt
+                  .and_then(|g| g.timezone.as_deref())
+                  .map(str::trim)
+                  .filter(|s| !s.is_empty())
+                  .map(ToString::to_string)
+                  .or_else(|| acc.timezone.clone());
+                Ok((true, proxy, effective_timezone, spec.info.entry_url, bound, group_name))
               }
             }
           }
@@ -477,6 +483,7 @@ impl SessionManager {
           bound_thread_url.as_deref(),
           proxy_url.as_ref(),
           &cookie_header,
+          timezone.as_deref(),
           &prompt,
           muse_in_reply_to.as_deref(),
           &user_uploads,

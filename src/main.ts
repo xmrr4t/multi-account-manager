@@ -492,6 +492,7 @@ type ModalMode =
       kind: "group";
       group?: GroupChatRecord;
       nameDraft: string;
+      timezoneDraft: string;
       selectedMembers: AccountKey[];
       error?: string;
       saving?: boolean;
@@ -10046,6 +10047,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card group-modal-card">
           <div class="modal-title">${editing ? t("Edit “{0}”", escapeHtml(gModal.group!.name)) : t("Create group chat")}</div>
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("Group name (e.g. Product brainstorm)")}" aria-label="${tHtml("Group name")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
+          <label class="modal-desc" for="modal-group-timezone-input">${tHtml("Group time zone override (optional)")}</label>
+          <input id="modal-group-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA time zone (e.g. Asia/Jakarta; blank follows each account)")}" aria-label="${tHtml("Group time zone override (optional)")}" value="${escapeHtml(gModal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+          <div class="preset-chips">
+            ${TIMEZONE_PRESETS.map(
+              (p) =>
+                `<button class="preset-chip ${gModal.timezoneDraft.trim() === p.value ? "active" : ""}" data-group-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.value === "" ? t("Follow account") : t(p.label))}</button>`
+            ).join("")}
+          </div>
           <div class="group-picker-head-row">
             <div class="modal-desc">${tHtml("Choose web accounts or API / CLI agents for the group")}</div>
             <div class="group-picker-head-ops">
@@ -14827,6 +14836,7 @@ async function openCreateGroupModal(state: ManagerSnapshot): Promise<void> {
   await setModal({
     kind: "group",
     nameDraft: t("Group chat {0}", state.groupChats.length + 1),
+    timezoneDraft: "",
     selectedMembers: [],
   });
 }
@@ -14836,6 +14846,7 @@ async function openEditGroupModal(group: GroupChatRecord): Promise<void> {
     kind: "group",
     group,
     nameDraft: group.name,
+    timezoneDraft: group.timezone ?? "",
     selectedMembers: group.members.map((m) => ({ providerId: m.providerId, uuid: m.uuid })),
   });
 }
@@ -16195,6 +16206,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           ${renderDesktopPaneToggleGroup()}
           <h2 class="group-chat-title">${escapeHtml(activeGroup.name)}</h2>
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
+          ${activeGroup.timezone ? `<span class="wx-brand-tag" title="${tHtml("Group time zone override: {0}", escapeHtml(activeGroup.timezone))}">${escapeHtml(activeGroup.timezone)}</span>` : ""}
           ${desktopImBadgesHtml}
         </div>
       </div>
@@ -16548,6 +16560,7 @@ function render(): void {
     "modal-im-qq-appid-input",
     "modal-im-qq-secret-input",
     "modal-group-name-input",
+    "modal-group-timezone-input",
     "modal-group-context-input",
     "modal-skill-name-input",
     "modal-skill-desc-input",
@@ -25147,6 +25160,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     return out;
   };
 
+  document.querySelectorAll<HTMLButtonElement>("[data-group-timezone-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group" || modal.saving) return;
+      modal.timezoneDraft = btn.dataset.groupTimezonePreset ?? "";
+      modal.error = undefined;
+      rerenderPreservingScroll();
+    });
+  });
+
   document.querySelector("#group-member-select-all-btn")?.addEventListener("click", () => {
     if (modal.kind !== "group" || modal.saving) return;
     const gModal = modal;
@@ -26785,7 +26807,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document
     .querySelectorAll<HTMLInputElement>(
-      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
+      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input, #modal-group-timezone-input"
     )
     .forEach((input) => {
       input.addEventListener("input", () => {
@@ -26804,7 +26826,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             document.querySelector("#modal-error-box")?.remove();
           }
         } else if (modal.kind === "group") {
-          modal.nameDraft = input.value;
+          if (input.id === "modal-group-timezone-input") {
+            modal.timezoneDraft = input.value;
+          } else {
+            modal.nameDraft = input.value;
+          }
           if (modal.error) {
             modal.error = undefined;
             document.querySelector("#modal-error-box")?.remove();
@@ -27110,12 +27136,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             groupId: currentModal.group.id,
             name: currentModal.nameDraft.trim(),
             members: currentModal.selectedMembers,
+            timezone: currentModal.timezoneDraft.trim() || null,
           });
         } else {
           viewMode = "groups";
           saved = await callCommand("create_group_chat", {
             name: currentModal.nameDraft.trim(),
             members: currentModal.selectedMembers,
+            timezone: currentModal.timezoneDraft.trim() || null,
           });
         }
       } finally {
