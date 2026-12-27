@@ -684,7 +684,7 @@ struct GeminiBrowserLoginPending {
   cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
-const MAX_PROTOCOL_AUTO_APPROVALS: usize = 24;
+const MAX_PROTOCOL_AUTO_APPROVALS: usize = 100;
 
 fn merge_protocol_reply_text(base: &str, incoming: &str) -> String {
   if base.trim().is_empty() {

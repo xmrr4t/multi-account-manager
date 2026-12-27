@@ -2960,20 +2960,49 @@ impl SessionManager {
         .iter()
         .find(|group| group.id == group_id)
         .and_then(|group| {
-          let message = group.messages.iter().find(|m| m.id == msg_id && m.role == "assistant")?;
+          let msg_idx = group
+            .messages
+            .iter()
+            .position(|m| m.id == msg_id && m.role == "assistant")?;
+          let message = &group.messages[msg_idx];
           let member_key = message.sender.clone()?;
           if !member_key.provider_id.is_muse() {
             return None;
           }
           let previous_status = message.status;
+          let group_title = format!("Grup Multi-Agen · {}", group.name);
+          let expected_prompt = message
+            .task
+            .as_ref()
+            .and_then(|task| {
+              task
+                .submitted_prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                  let p = task.prompt.trim();
+                  (!p.is_empty()).then(|| p.to_string())
+                })
+            })
+            .or_else(|| {
+              group.messages[..msg_idx]
+                .iter()
+                .rev()
+                .find(|m| m.role == "user" && !m.content.trim().is_empty())
+                .map(|m| m.content.trim().to_string())
+            });
           let bound_url = group
             .thread_bindings
             .iter()
             .find(|tb| tb.member == member_key)
             .map(|tb| tb.thread_url.clone());
-          Some((member_key, previous_status, bound_url))
+          Some((member_key, previous_status, bound_url, group_title, expected_prompt))
         });
-      if let Some((member_key, previous_status, bound_url)) = candidate {
+      if let Some((member_key, previous_status, bound_url, group_title, expected_prompt)) =
+        candidate
+      {
         if !locked.conflicts.is_empty() {
           return Err("Terdapat konflik kepemilikan UUID, harap selesaikan konflik terlebih dahulu sebelum menyinkronkan".to_string());
         }
@@ -2991,13 +3020,30 @@ impl SessionManager {
             .entry(base_account_key(&member_key))
             .or_default(),
         );
-        Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock))
+        Some((
+          member_key,
+          previous_status,
+          bound_url,
+          group_title,
+          expected_prompt,
+          proxy_url,
+          app_data_dir,
+          member_lock,
+        ))
       } else {
         None
       }
     };
-    if let Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock)) =
-      muse_sync_ctx
+    if let Some((
+      member_key,
+      previous_status,
+      bound_url,
+      group_title,
+      expected_prompt,
+      proxy_url,
+      app_data_dir,
+      member_lock,
+    )) = muse_sync_ctx
     {
       if matches!(
         previous_status,
@@ -3020,9 +3066,12 @@ impl SessionManager {
         .as_deref()
         .and_then(crate::protocol_muse::parse_muse_session_id_from_thread_url);
       match crate::protocol_muse::sync_session_reply_or_approval(
+        Some(&base_key.uuid),
+        Some(&group_title),
         proxy_url.as_ref(),
         &cookie_header,
         session_id.as_deref(),
+        expected_prompt.as_deref(),
       )
       .await
       {

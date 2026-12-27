@@ -3858,6 +3858,7 @@ body,
 .group-messages {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 18px 20px;
   background: var(--stage-bg);
   display: flex;
@@ -3893,6 +3894,7 @@ body,
   gap: 10px;
   align-items: flex-start;
   max-width: 88%;
+  min-width: 0;
 }
 
 .group-msg.user {
@@ -4044,6 +4046,10 @@ body,
   font-size: 13.5px;
   line-height: 1.58;
   text-align: left;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
   word-break: break-word;
   user-select: text;
   -webkit-user-select: text;
@@ -4224,6 +4230,7 @@ body,
 
 .md-code-block {
   margin: 8px 0;
+  max-width: 100%;
   border-radius: 10px;
   border: 1px solid rgba(15, 23, 42, 0.12);
   background: #0f172a;
@@ -4268,6 +4275,7 @@ body,
 
 .md-table-wrap {
   margin: 8px 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -4815,6 +4823,11 @@ body,
   padding: 0 4px;
 }
 
+.group-picker-section-toggle {
+  margin-left: auto;
+  font-size: 11px;
+}
+
 .group-picker-plogo {
   width: 14px;
   height: 14px;
@@ -5242,6 +5255,19 @@ body,
   min-height: 22px;
 }
 
+.group-round-status-bar.is-collapsible {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.group-round-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .group-round-label {
   color: var(--muted);
   font-weight: 600;
@@ -5257,14 +5283,36 @@ body,
   min-width: 0;
 }
 
+.group-round-chips.is-scrollable {
+  max-height: 136px;
+  overflow-y: auto;
+  align-content: flex-start;
+  padding: 1px 2px 2px 0;
+}
+
 .group-round-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: rgba(127, 127, 127, 0.08);
   border: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.group-round-chip:hover {
+  background: rgba(127, 127, 127, 0.16);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+}
+
+.group-round-chip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 .group-round-chip.active {
@@ -5313,7 +5361,7 @@ body,
 
 .group-round-status-bar.compact .group-round-chips {
   flex: 1 1 100%;
-  max-height: 96px;
+  max-height: 136px;
   overflow-y: auto;
 }
 
@@ -5322,14 +5370,31 @@ body,
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 2px 4px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
   text-align: left;
+  transition: background 0.14s ease;
+}
+
+.group-round-toggle:hover {
+  background: rgba(127, 127, 127, 0.09);
+}
+
+.group-round-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.group-round-sum.done {
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.12);
+  font-variant-numeric: tabular-nums;
 }
 
 .group-round-sum {
@@ -5749,6 +5814,13 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.group-picker-head-ops {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .avatar.ext-api {

@@ -94,18 +94,21 @@ fn extract_muse_session_id(val: &Value) -> Option<String> {
   None
 }
 
-async fn ensure_side_chat_session(
+async fn find_side_chat_session(
   conn: &mut MuseNoiseConn,
   account_uuid: &str,
   title: &str,
-) -> Result<String, String> {
+) -> Option<String> {
   let clean_uuid = account_uuid.trim().to_ascii_lowercase();
   let clean_title = title.trim();
+  if clean_title.is_empty() {
+    return None;
+  }
   let cache_key = format!("{clean_uuid}::{clean_title}");
   if let Ok(map) = side_chat_cache().lock() {
     if let Some(sid) = map.get(&cache_key) {
       if !sid.is_empty() {
-        return Ok(sid.clone());
+        return Some(sid.clone());
       }
     }
   }
@@ -136,12 +139,26 @@ async fn ensure_side_chat_session(
               if let Ok(mut map) = side_chat_cache().lock() {
                 map.insert(cache_key, sid.clone());
               }
-              return Ok(sid);
+              return Some(sid);
             }
           }
         }
       }
     }
+  }
+  None
+}
+
+async fn ensure_side_chat_session(
+  conn: &mut MuseNoiseConn,
+  account_uuid: &str,
+  title: &str,
+) -> Result<String, String> {
+  let clean_uuid = account_uuid.trim().to_ascii_lowercase();
+  let clean_title = title.trim();
+  let cache_key = format!("{clean_uuid}::{clean_title}");
+  if let Some(sid) = find_side_chat_session(conn, account_uuid, title).await {
+    return Ok(sid);
   }
 
   let start_body = serde_json::json!({
@@ -4448,6 +4465,82 @@ fn muse_studio_latest_history_turn<'a>(hist_val: &'a Value) -> Vec<&'a Value> {
   entries[idx + 1..].to_vec()
 }
 
+fn extract_muse_entry_text(entry: &Value) -> Option<String> {
+  let payload = entry.get("payload").unwrap_or(entry);
+  entry
+    .get("display_text")
+    .and_then(extract_muse_value_text)
+    .or_else(|| payload.get("display_text").and_then(extract_muse_value_text))
+    .or_else(|| entry.get("content").and_then(extract_muse_value_text))
+    .or_else(|| payload.get("content").and_then(extract_muse_value_text))
+    .or_else(|| entry.get("text").and_then(extract_muse_value_text))
+    .or_else(|| payload.get("text").and_then(extract_muse_value_text))
+}
+
+fn normalize_muse_prompt_text(raw: &str) -> String {
+  raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn muse_user_entry_matches_prompt(
+  entry: &Value,
+  expected_norm: &str,
+  longest_line_norm: &str,
+) -> bool {
+  let Some(raw_text) = extract_muse_entry_text(entry) else {
+    return false;
+  };
+  let entry_norm = normalize_muse_prompt_text(&raw_text);
+  if entry_norm.is_empty() {
+    return false;
+  }
+  if entry_norm == expected_norm {
+    return true;
+  }
+  if expected_norm.chars().count() >= 16 && entry_norm.contains(expected_norm) {
+    return true;
+  }
+  if entry_norm.chars().count() >= 16 && expected_norm.contains(&entry_norm) {
+    return true;
+  }
+  if longest_line_norm.chars().count() >= 20 && entry_norm.contains(longest_line_norm) {
+    return true;
+  }
+  false
+}
+
+fn muse_history_turn_matching_prompt<'a>(
+  hist_val: &'a Value,
+  expected_prompt: Option<&str>,
+) -> Result<Vec<&'a Value>, &'static str> {
+  let clean_expected = expected_prompt.map(str::trim).filter(|s| !s.is_empty());
+  let Some(raw_expected) = clean_expected else {
+    return Ok(muse_studio_latest_history_turn(hist_val));
+  };
+  let expected_norm = normalize_muse_prompt_text(raw_expected);
+  if expected_norm.is_empty() {
+    return Ok(muse_studio_latest_history_turn(hist_val));
+  }
+  let longest_line_norm = raw_expected
+    .lines()
+    .map(normalize_muse_prompt_text)
+    .filter(|l| !l.is_empty())
+    .max_by_key(|l| l.chars().count())
+    .unwrap_or_default();
+
+  let entries = muse_history_entries_sorted(hist_val);
+  let Some(idx) = entries.iter().rposition(|entry| {
+    history_entry_role(entry) == "user"
+      && muse_user_entry_matches_prompt(entry, &expected_norm, &longest_line_norm)
+  }) else {
+    return Err("Permintaan asli tidak ditemukan di riwayat sesi grup Muse; silakan klik Coba Lagi");
+  };
+  let end_rel = entries[idx + 1..]
+    .iter()
+    .position(|e| history_entry_role(e) == "user")
+    .unwrap_or(entries.len() - (idx + 1));
+  Ok(entries[idx + 1..idx + 1 + end_rel].to_vec())
+}
+
 fn extract_muse_media_from_entries(entries: &[&Value]) -> Vec<MuseMediaCandidate> {
   let mut out = Vec::new();
   let mut seen: HashMap<String, usize> = HashMap::new();
@@ -7948,9 +8041,12 @@ pub async fn resolve_approval_and_resume_in_session_with_auto_approve(
 }
 
 pub async fn sync_session_reply_or_approval(
+  account_uuid: Option<&str>,
+  group_title: Option<&str>,
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   session_id: Option<&str>,
+  expected_prompt: Option<&str>,
 ) -> ProtocolOutcome<ProtocolReply> {
   if cookie_header.trim().is_empty() {
     return ProtocolOutcome::NeedsAuth("Cookie login Muse tidak ditemukan".to_string());
@@ -7965,7 +8061,22 @@ pub async fn sync_session_reply_or_approval(
     ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
-  let clean_sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+  let mut resolved_sid = session_id
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string);
+  if resolved_sid.is_none() {
+    if let (Some(uid), Some(title)) = (account_uuid, group_title) {
+      resolved_sid = find_side_chat_session(&mut conn, uid, title).await;
+    }
+  }
+  if group_title.is_some() && resolved_sid.is_none() {
+    return ProtocolOutcome::FallbackWebView(
+      "Sesi grup Muse untuk akun ini belum ditemukan di server; silakan klik Coba Lagi atau buka akun Muse untuk memeriksa"
+        .to_string(),
+    );
+  }
+  let clean_sid = resolved_sid.as_deref();
   let empty = HashSet::new();
   if let Some(mut approval) =
     fetch_matching_pending_approval(&mut conn, &empty, &empty, clean_sid).await
@@ -8002,11 +8113,17 @@ pub async fn sync_session_reply_or_approval(
       return ProtocolOutcome::FallbackWebView(format!("Kueri riwayat Muse gagal: {err}"));
     }
   };
-  let turn_entries = muse_studio_latest_history_turn(&hist_val);
+  let turn_entries = match muse_history_turn_matching_prompt(&hist_val, expected_prompt) {
+    Ok(entries) => entries,
+    Err(msg) => return ProtocolOutcome::FallbackWebView(msg.to_string()),
+  };
   let text = extract_muse_reply_text_from_entries(&turn_entries);
   let cands = extract_muse_media_from_entries(&turn_entries);
   if text.trim().is_empty() && cands.is_empty() {
-    return ProtocolOutcome::FallbackWebView("Server Muse belum menghasilkan konten balasan yang dapat disinkronkan".to_string());
+    return ProtocolOutcome::FallbackWebView(
+      "Server Muse belum menghasilkan balasan untuk permintaan ini di sesi grup; silakan selesaikan konfirmasi lalu sinkronkan ulang"
+        .to_string(),
+    );
   }
   let mut state = MuseStreamState {
     reply_text: text,
@@ -8684,7 +8801,7 @@ where
   let auto_flag = std::sync::atomic::AtomicBool::new(params.auto_approve);
   let inline_auto = MuseInlineAutoApprove {
     enabled: &auto_flag,
-    max_rounds: 24,
+    max_rounds: 100,
     pick_decision: &default_studio_approval_picker,
   };
   let (outcome, cands) = stream_muse_reply_core(
@@ -9740,5 +9857,50 @@ mod tests {
     assert_eq!(latest_text, "Versi terbaru telah terkirim.");
     assert_eq!(latest_cands.len(), 1);
     assert_eq!(latest_cands[0].kind, "video");
+  }
+
+  #[test]
+  fn sync_history_matches_exact_prompt_turn_and_rejects_unrelated_main_chat() {
+    let main_chat_hist = serde_json::json!({
+      "data": {
+        "chat_events": [
+          { "seq": 1, "role": "user", "content": "Hi" },
+          { "seq": 2, "role": "assistant", "content": "Hi neo — what's up?" }
+        ]
+      }
+    });
+    assert!(
+      muse_history_turn_matching_prompt(
+        &main_chat_hist,
+        Some("Tolong analisis laporan penjualan kuartal ini")
+      )
+      .is_err()
+    );
+
+    let group_hist = serde_json::json!({
+      "data": {
+        "chat_events": [
+          { "seq": 1, "role": "user", "content": "Pertanyaan sebelumnya di grup" },
+          { "seq": 2, "role": "assistant", "content": "Balasan sebelumnya" },
+          {
+            "seq": 3,
+            "role": "user",
+            "content": "[Pertanyaan Saat Ini]\nTolong analisis laporan penjualan kuartal ini"
+          },
+          { "seq": 4, "role": "assistant", "content": "Berikut hasil analisis penjualan Q4." },
+          { "seq": 5, "role": "user", "content": "Pertanyaan berikutnya" },
+          { "seq": 6, "role": "assistant", "content": "Balasan berikutnya" }
+        ]
+      }
+    });
+    let matched = muse_history_turn_matching_prompt(
+      &group_hist,
+      Some("Tolong analisis laporan penjualan kuartal ini"),
+    )
+    .expect("should match exact group turn");
+    assert_eq!(
+      extract_muse_reply_text_from_entries(&matched),
+      "Berikut hasil analisis penjualan Q4."
+    );
   }
 }

@@ -1905,6 +1905,7 @@ let directSearchQuery = "";
 let groupSearchOpen = false;
 let groupSearchQuery = "";
 let groupRoundExpanded = false;
+let desktopGroupRoundExpanded = true;
 const cueDirectDrafts: Record<string, string> = {};
 const directInputSelections: Record<string, { start: number; end: number }> = {};
 const directAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
@@ -3768,9 +3769,64 @@ function modalOverlayClass(): string {
 }
 const groupDrafts: Record<string, string> = {};
 const groupReplyToMsgId: Record<string, string | null> = {};
+type GroupQuoteTargetRestore = {
+  autoTarget: AccountKey;
+  prevTargets: AccountKey[];
+  prevAutoChannels: string[];
+};
+const groupQuoteTargetRestore: Record<string, GroupQuoteTargetRestore | null> = {};
 const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
+
+function restoreGroupQuoteAutoTarget(gid: string): void {
+  const saved = groupQuoteTargetRestore[gid];
+  if (!saved) return;
+  groupQuoteTargetRestore[gid] = null;
+  const current = groupTargets[gid] ?? [];
+  const currentAuto = groupAutoChannels[gid] ?? [];
+  if (
+    current.length === 1 &&
+    sameAccountKey(current[0], saved.autoTarget) &&
+    currentAuto.length === 0
+  ) {
+    groupTargets[gid] = saved.prevTargets;
+    groupAutoChannels[gid] = saved.prevAutoChannels;
+  }
+}
+
+function applyGroupQuoteReply(state: ManagerSnapshot, gid: string, mid: string): void {
+  groupReplyToMsgId[gid] = mid;
+  const activeGroup = state.groupChats.find((g) => g.id === gid);
+  const targetMsg = activeGroup?.messages.find((m) => m.id === mid);
+  const sender =
+    targetMsg && targetMsg.role !== "user" && targetMsg.sender
+      ? activeGroup?.members.find((m) => sameAccountKey(m, targetMsg.sender!))
+      : undefined;
+  if (sender) {
+    const targetKey: AccountKey = { providerId: sender.providerId, uuid: sender.uuid };
+    const existing = groupQuoteTargetRestore[gid];
+    if (!existing) {
+      groupQuoteTargetRestore[gid] = {
+        autoTarget: targetKey,
+        prevTargets: (groupTargets[gid] ?? []).map((t) => ({
+          providerId: t.providerId,
+          uuid: t.uuid,
+        })),
+        prevAutoChannels: [...(groupAutoChannels[gid] ?? [])],
+      };
+    } else {
+      groupQuoteTargetRestore[gid] = {
+        ...existing,
+        autoTarget: targetKey,
+      };
+    }
+    groupTargets[gid] = [targetKey];
+    groupAutoChannels[gid] = [];
+  } else {
+    restoreGroupQuoteAutoTarget(gid);
+  }
+}
 const groupSelectedTemplateIds: Record<string, string> = {};
 let groupTaskFilter: "all" | GroupTaskCardStatus = "all";
 let drawerTaskFormOpen = false;
@@ -4855,7 +4911,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
         ${renderAppLogoSvg("glass-topbar-brand-img")}
         <span class="glass-topbar-title">${tHtml("Multi Account Manager")}</span>
         <div class="lg-topbar-nav-chips">
-          <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("Contacts")}</button>
+          <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("Accounts")}</button>
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("Proxies")}</button>
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("Notes")}</button>
           ${extTabsHtml}
@@ -4943,16 +4999,14 @@ type ChatFilterPill = {
 function buildDefaultChatPlatformFilterPills(state: ManagerSnapshot): ChatFilterPill[] {
   const pills: ChatFilterPill[] = [
     { id: "all", label: t("All"), count: 0, hasUnread: false, hasAlert: false },
-  ];
-  if (state.groupChats.length > 0) {
-    pills.push({
+    {
       id: "group",
       label: t("Group chat"),
       count: state.groupChats.length,
       hasUnread: state.groupChats.some((g) => getUnreadCount(unreadKeyForGroup(g.id)) > 0),
       hasAlert: state.groupChats.some((g) => groupHasNeedsAuth(g)),
-    });
-  }
+    },
+  ];
   const byProvider = new Map<string, AccountRecord[]>();
   for (const acc of state.accounts) {
     const arr = byProvider.get(acc.providerId);
@@ -5314,6 +5368,17 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       : "";
 
   if (entries.length === 0 && searchHits.length === 0) {
+    if (effectiveFilter === "group") {
+      return `
+        <div class="wx-empty-col">
+          <div class="wx-empty-text">${q ? t("No matching conversations or messages") : t("No group chats yet")}</div>
+          <div class="wx-empty-actions">
+            <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ New group chat")}</button>
+            <button class="wx-pill-btn" data-chat-filter="all" type="button">${tHtml("View all conversations")}</button>
+          </div>
+        </div>
+      `;
+    }
     if (effectiveFilter !== "all") {
       const filterProv = providerMap.get(effectiveFilter);
       return `
@@ -5808,7 +5873,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
       : desktopTab === "chats"
         ? t("Search chats or agents…")
         : desktopTab === "contacts"
-          ? t("Search contacts…")
+          ? t("Search accounts…")
           : desktopTab === "notes"
             ? t("Search notes by title, content, or tag...")
             : t("Search pools…");
@@ -10003,6 +10068,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
 
+    const allSelectableMembers: AccountKey[] = [];
     const providerGroupsHtml = state.providers
       .filter((p) => p.enabled)
       .map((p) => {
@@ -10016,9 +10082,23 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           );
         });
         if (accs.length === 0) return "";
+        for (const a of accs) {
+          allSelectableMembers.push({ providerId: a.providerId, uuid: a.uuid });
+        }
+        const sectionAllSelected = accs.every((a) =>
+          gModal.selectedMembers.some((m) => m.providerId === a.providerId && m.uuid === a.uuid)
+        );
         return `
           <div class="group-picker-section">
-            <div class="group-picker-provider">${renderProviderLogo(p, "group-picker-plogo")}<span>${escapeHtml(localizeProviderShortName(p))}</span></div>
+            <div class="group-picker-provider">
+              ${renderProviderLogo(p, "group-picker-plogo")}
+              <span>${escapeHtml(localizeProviderShortName(p))}</span>
+              ${
+                accs.length > 1
+                  ? `<button class="mini-link-btn group-picker-section-toggle" data-group-section-toggle="${escapeHtml(p.id)}" type="button" ${saving ? "disabled" : ""}>${sectionAllSelected ? tHtml("Clear") : tHtml("Select all")}</button>`
+                  : ""
+              }
+            </div>
             <div class="group-member-list">
               ${accs
                 .map((acc) => {
@@ -10094,9 +10174,23 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .map(({ kind, title, pid }) => {
         const list = extAgents.filter((e) => e.kind === kind);
         if (list.length === 0) return "";
+        for (const ext of list) {
+          allSelectableMembers.push({ providerId: pid, uuid: ext.id });
+        }
+        const sectionAllSelected = list.every((ext) =>
+          gModal.selectedMembers.some((m) => m.providerId === pid && m.uuid === ext.id)
+        );
         return `
           <div class="group-picker-section">
-            <div class="group-picker-provider"><span>${escapeHtml(title)}</span><span class="group-provider-tag">${tHtml("Direct")}</span></div>
+            <div class="group-picker-provider">
+              <span>${escapeHtml(title)}</span>
+              <span class="group-provider-tag">${tHtml("Direct")}</span>
+              ${
+                list.length > 1
+                  ? `<button class="mini-link-btn group-picker-section-toggle" data-group-section-toggle="${pid}" type="button" ${saving ? "disabled" : ""}>${sectionAllSelected ? tHtml("Clear") : tHtml("Select all")}</button>`
+                  : ""
+              }
+            </div>
             <div class="group-member-list">
               ${list
                 .map((ext) => {
@@ -10141,6 +10235,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       Boolean(pickerContent)
     );
 
+    const allSelectableSelected =
+      allSelectableMembers.length > 0 &&
+      (allSelectableMembers.every((cand) =>
+        gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)
+      ) ||
+        gModal.selectedMembers.length >= 30);
+
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-modal-card">
@@ -10148,7 +10249,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("Group name (e.g. Product brainstorm)")}" aria-label="${tHtml("Group name")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
             <div class="modal-desc">${tHtml("Choose web accounts or API / CLI agents for the group")}</div>
-            <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ Manage API / CLI")}</button>
+            <div class="group-picker-head-ops">
+              ${
+                allSelectableMembers.length > 0
+                  ? `<button id="group-member-select-all-btn" class="mini-btn" type="button" ${saving || allSelectableSelected ? "disabled" : ""}>${tHtml("Select all")}</button>
+                     <button id="group-member-clear-all-btn" class="mini-btn" type="button" ${saving || gModal.selectedMembers.length === 0 ? "disabled" : ""}>${tHtml("Clear")}</button>`
+                  : ""
+              }
+              <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ Manage API / CLI")}</button>
+            </div>
           </div>
           <div class="group-member-picker">
             ${pickerContent || `<div class="group-picker-empty">${tHtml("Sign into a web account or add an API / CLI agent to get started.")}</div>`}
@@ -12111,6 +12220,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       }
     }
     const quickCmds: Array<{ label: string; tag: string; action: string }> = [
+      { label: t("Create group chat"), tag: t("Group chat"), action: "create-group" },
       { label: state.cloudAccount?.loggedIn ? t("Manage sync account & devices") : t("Sign In / Register Sync Account"), tag: t("Account"), action: "open-account" },
       { label: t("Open appearance & glass settings"), tag: t("Settings"), action: "open-appearance" },
       { label: t("Toggle light / dark theme"), tag: t("Theme"), action: "cycle-theme" },
@@ -12954,7 +13064,19 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   const bodyHtml =
     entries.length === 0 && mobSearchHits.length === 0
-      ? effectiveFilter !== "all"
+      ? effectiveFilter === "group"
+        ? `
+        <div class="empty-list">
+          <div class="empty-icon-circle">${ICON_GROUP}</div>
+          <div>${q ? t("No matching conversations or messages") : t("No group chats yet")}</div>
+          <div>${q ? t("Choose All or try another search") : t("Combine multiple AI accounts in one conversation")}</div>
+          <div class="im-empty-actions">
+            <button id="create-group-btn" class="btn primary" type="button">${tHtml("+ New group chat")}</button>
+            <button class="btn" data-chat-filter="all" type="button">${tHtml("View all conversations")}</button>
+          </div>
+        </div>
+      `
+        : effectiveFilter !== "all"
         ? (() => {
             const filterProv = providerMap.get(effectiveFilter);
             return `
@@ -12975,7 +13097,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div>${q ? t("No matching conversations or messages") : t("No conversations or accounts yet")}</div>
           <div>${q ? t("Try a different search") : t("Tap + to add an AI account or start a group chat")}</div>
           <div class="im-empty-actions">
-            <button id="mobile-goto-contacts-btn" class="btn" type="button">${tHtml("Go to Contacts")}</button>
+            <button id="mobile-goto-contacts-btn" class="btn" type="button">${tHtml("Go to Accounts")}</button>
             <button id="create-group-btn" class="btn primary" type="button">${tHtml("+ New group chat")}</button>
           </div>
         </div>
@@ -13194,7 +13316,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("Contacts")}</div>
+      <div class="mobile-im-title">${tHtml("Accounts")}</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("Quick menu")}" aria-label="${tHtml("Quick menu")}">${ICON_PLUS}</button>
       </div>
@@ -15677,10 +15799,30 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
     const key = m.sender ? `${m.sender.providerId}::${m.sender.uuid}` : m.id;
     latestByMember.set(key, m);
   }
-  const entries = Array.from(latestByMember.values());
-  const visible = entries.slice(0, 8);
-  const overflow = entries.length - visible.length;
-  const chipsHtml = visible
+  const roundStatusRank = (m: GroupChatMessage): number => {
+    if (m.status === "error") return 0;
+    if (
+      m.status === "waiting_approval" ||
+      m.status === "needs_auth" ||
+      m.stageLabel === "Loop diblokir" ||
+      m.stageLabel === "Idle loop blocked"
+    ) {
+      return 1;
+    }
+    if (m.status === "streaming") return 2;
+    if (m.status === "sending") return 3;
+    if (m.status === "queued") return 4;
+    return 5;
+  };
+  const entries = Array.from(latestByMember.values())
+    .map((m, idx) => ({ m, idx }))
+    .sort((a, b) => {
+      const diff = roundStatusRank(a.m) - roundStatusRank(b.m);
+      return diff !== 0 ? diff : a.idx - b.idx;
+    })
+    .map((x) => x.m);
+
+  const chipsHtml = entries
     .map((m) => {
       const name = resolveGroupMessageSenderName(state, m);
       let cls = "done";
@@ -15698,27 +15840,42 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
         cls = "warn";
         badge = t("Pending Confirm");
       } else if (m.status === "error") {
-        const stopped = m.stageLabel === "Dihentikan manual" || m.stageLabel === "Stopped manually" || Boolean(m.error?.toLowerCase().includes("dihentikan") || m.error?.toLowerCase().includes("stopped"));
+        const stopped =
+          m.stageLabel === "Dihentikan manual" ||
+          m.stageLabel === "Stopped manually" ||
+          Boolean(
+            m.error?.toLowerCase().includes("dihentikan") ||
+              m.error?.toLowerCase().includes("stopped")
+          );
         cls = "err";
         badge = stopped ? t("Stopped") : t("Blocked");
       } else if (m.stageLabel === "Loop diblokir" || m.stageLabel === "Idle loop blocked") {
         cls = "warn";
         badge = t("Loop Prevented");
       }
-      return `<span class="group-round-chip ${cls}"><span class="group-round-name">${escapeHtml(name)}</span><span class="group-round-badge">${escapeHtml(badge)}</span></span>`;
+      return `<button class="group-round-chip ${cls}" data-round-jump-msg-id="${escapeHtml(m.id)}" title="${escapeHtml(t("Jump to {0}'s reply", name))}" type="button"><span class="group-round-name">${escapeHtml(name)}</span><span class="group-round-badge">${escapeHtml(badge)}</span></button>`;
     })
     .join("");
   const quickStop = renderGroupStopButtonHtml(group, true);
+  const activeN = entries.filter(
+    (m) => m.status === "sending" || m.status === "streaming" || m.status === "queued"
+  ).length;
+  const warnN = entries.filter(
+    (m) =>
+      m.status === "waiting_approval" ||
+      m.status === "needs_auth" ||
+      m.stageLabel === "Loop diblokir" ||
+      m.stageLabel === "Idle loop blocked"
+  ).length;
+  const errN = entries.filter((m) => m.status === "error").length;
+  const doneN = entries.length - activeN - warnN - errN;
+  const parts = [
+    activeN > 0 ? `<span class="group-round-sum active">${escapeHtml(t("{0} running", activeN))}</span>` : "",
+    warnN > 0 ? `<span class="group-round-sum warn">${escapeHtml(t("{0} pending", warnN))}</span>` : "",
+    errN > 0 ? `<span class="group-round-sum err">${escapeHtml(t("{0} blocked", errN))}</span>` : "",
+  ].join("");
+
   if (isMobilePlatform(state.platform)) {
-    const activeN = entries.filter((m) => m.status === "sending" || m.status === "streaming" || m.status === "queued").length;
-    const warnN = entries.filter((m) => m.status === "waiting_approval" || m.status === "needs_auth" || m.stageLabel === "Loop diblokir" || m.stageLabel === "Idle loop blocked").length;
-    const errN = entries.filter((m) => m.status === "error").length;
-    const doneN = entries.length - activeN - warnN - errN;
-    const parts = [
-      activeN > 0 ? `<span class="group-round-sum active">${escapeHtml(t("{0} running", activeN))}</span>` : "",
-      warnN > 0 ? `<span class="group-round-sum warn">${escapeHtml(t("{0} pending", warnN))}</span>` : "",
-      errN > 0 ? `<span class="group-round-sum err">${escapeHtml(t("{0} blocked", errN))}</span>` : "",
-    ].join("");
     return `
     <div class="group-round-status-bar compact${groupRoundExpanded ? " expanded" : ""}">
       <button class="group-round-toggle" type="button" aria-expanded="${groupRoundExpanded ? "true" : "false"}">
@@ -15727,18 +15884,22 @@ function renderGroupRoundStatusBarHtml(state: ManagerSnapshot, group: GroupChatR
         <span class="group-round-caret">${groupRoundExpanded ? "▴" : "▾"}</span>
       </button>
       ${quickStop ? `<div class="group-round-ops">${quickStop}</div>` : ""}
-      ${groupRoundExpanded ? `<div class="group-round-chips">${chipsHtml}${overflow > 0 ? `<span class="group-round-more">+${overflow}</span>` : ""}</div>` : ""}
+      ${groupRoundExpanded ? `<div class="group-round-chips is-scrollable">${chipsHtml}</div>` : ""}
     </div>
   `;
   }
   return `
-    <div class="group-round-status-bar">
-      <span class="group-round-label">${tHtml("This Round")}</span>
-      <div class="group-round-chips">
-        ${chipsHtml}
-        ${overflow > 0 ? `<span class="group-round-more">+${overflow}</span>` : ""}
+    <div class="group-round-status-bar is-collapsible${desktopGroupRoundExpanded ? " expanded" : ""}">
+      <div class="group-round-head">
+        <button class="group-round-toggle" type="button" aria-expanded="${desktopGroupRoundExpanded ? "true" : "false"}">
+          <span class="group-round-label">${tHtml("This Round")}</span>
+          <span class="group-round-sum done">${doneN}/${entries.length}</span>
+          ${parts}
+          <span class="group-round-caret" aria-hidden="true">${desktopGroupRoundExpanded ? "▴" : "▾"}</span>
+        </button>
+        ${quickStop ? `<div class="group-round-ops">${quickStop}</div>` : ""}
       </div>
-      ${quickStop ? `<div class="group-round-ops">${quickStop}</div>` : ""}
+      ${desktopGroupRoundExpanded ? `<div class="group-round-chips is-scrollable">${chipsHtml}</div>` : ""}
     </div>
   `;
 }
@@ -16076,6 +16237,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     : undefined;
   if (activeQuoteId && !activeQuoteMsg) {
     groupReplyToMsgId[activeGroup.id] = null;
+    restoreGroupQuoteAutoTarget(activeGroup.id);
   }
   const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
     activeGroup.members.some((m) => sameAccountKey(m, t))
@@ -16541,7 +16703,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${
                 activeQuoteMsg
                   ? `<div class="group-quote-bar">
-                      <span class="group-quote-bar-text">${tHtml("Insert")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("Me") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>: ${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
+                      <span class="group-quote-bar-text">${tHtml("Replying to")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("Me") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>: ${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
                       <button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("Cancel quote")}" aria-label="${tHtml("Cancel quote")}">×</button>
                     </div>`
                   : ""
@@ -16733,7 +16895,7 @@ function render(): void {
             </button>
             <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
               <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("Contacts")}</span>
+              <span class="mobile-nav-label">${tHtml("Accounts")}</span>
             </button>
             <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
@@ -17279,7 +17441,7 @@ function bindGroupMessageRegionEvents(
       if (modal.kind !== "none" || !state.activeGroupId) return;
       const mid = btn.dataset.quoteGroupMsgId ?? "";
       if (!mid) return;
-      groupReplyToMsgId[state.activeGroupId] = mid;
+      applyGroupQuoteReply(state, state.activeGroupId, mid);
       rerenderPreservingScroll();
       const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
       if (input) {
@@ -18044,6 +18206,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           viewMode = "groups";
           cueStageError = "";
           void callCommand("select_group_chat", { groupId: targetSwitch.groupId }, null);
+        } else if (next === "group" && state.groupChats.length === 0) {
+          viewMode = "groups";
+          cueStageError = "";
+          syncDesktopOverlayActive();
+          render();
+          restoreScrollPosition();
         } else if (targetSwitch?.kind === "account") {
           viewMode = "provider";
           cueStageError = "";
@@ -19312,7 +19480,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind !== "none" || !state.activeGroupId) return;
       const mid = btn.dataset.quoteGroupMsgId ?? "";
       if (!mid) return;
-      groupReplyToMsgId[state.activeGroupId] = mid;
+      applyGroupQuoteReply(state, state.activeGroupId, mid);
       rerenderPreservingScroll();
       const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
       if (input) {
@@ -19324,6 +19492,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-quote-clear-btn")?.addEventListener("click", () => {
     if (!state.activeGroupId) return;
     groupReplyToMsgId[state.activeGroupId] = null;
+    restoreGroupQuoteAutoTarget(state.activeGroupId);
     rerenderPreservingScroll();
   });
 
@@ -19395,6 +19564,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     newTopicConfirmGroupId = null;
     if (!gid) return;
     groupDrafts[gid] = "";
+    groupReplyToMsgId[gid] = null;
+    groupQuoteTargetRestore[gid] = null;
     groupTargets[gid] = [];
     groupAutoChannels[gid] = [];
     await callCommand("start_group_new_topic", { groupId: gid, keepSharedContext });
@@ -19562,6 +19733,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector('[data-group-target="all"]')?.addEventListener("click", () => {
     if (!state.activeGroupId) return;
+    groupQuoteTargetRestore[state.activeGroupId] = null;
     groupTargets[state.activeGroupId] = [];
     groupAutoChannels[state.activeGroupId] = [];
     rerenderPreservingScroll();
@@ -19572,6 +19744,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const gid = state.activeGroupId;
       const catId = btn.dataset.groupTargetAuto;
       if (!gid || !catId) return;
+      groupQuoteTargetRestore[gid] = null;
       const currentAuto = [...(groupAutoChannels[gid] ?? [])];
       const idx = currentAuto.indexOf(catId);
       if (idx >= 0) {
@@ -19600,6 +19773,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return !meta.loggedOut && resolveMemberCategory(state, m).id === catId;
       });
       if (catMembers.length === 0) return;
+      groupQuoteTargetRestore[gid] = null;
       const current = [...(groupTargets[gid] ?? [])];
       const allSelected = catMembers.every((cm) =>
         current.some((cur) => sameAccountKey(cur, cm))
@@ -19627,6 +19801,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const pid = btn.dataset.groupTargetProvider;
       const uuid = btn.dataset.groupTargetUuid;
       if (!gid || !pid || !uuid) return;
+      groupQuoteTargetRestore[gid] = null;
       const current = [...(groupTargets[gid] ?? [])];
       const idx = current.findIndex((k) => k.providerId === pid && k.uuid === uuid);
       if (idx >= 0) {
@@ -19903,10 +20078,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupAutoChannels[gid] = chosenAutoChannels;
       }
       replyToId = groupReplyToMsgId[gid] ?? null;
+      const savedQuoteRestore = groupQuoteTargetRestore[gid] ?? null;
       forceChatScrollBottomKeys.add(`group:${gid}`);
       groupDrafts[gid] = "";
       groupAttachedFiles[gid] = [];
       groupReplyToMsgId[gid] = null;
+      restoreGroupQuoteAutoTarget(gid);
       render();
       restoreScrollPosition();
       ok = await callCommand("send_group_message", {
@@ -19920,6 +20097,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
       if (ok) {
         forceChatScrollBottomKeys.add(`group:${gid}`);
+      } else if (savedQuoteRestore && !groupQuoteTargetRestore[gid]) {
+        groupQuoteTargetRestore[gid] = savedQuoteRestore;
+        groupTargets[gid] = [savedQuoteRestore.autoTarget];
+        groupAutoChannels[gid] = [];
       }
     } finally {
       groupSending = false;
@@ -25111,6 +25292,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  const collectGroupSelectableMembers = (sectionId?: string): AccountKey[] => {
+    if (modal.kind !== "group") return [];
+    const gModal = modal;
+    const editing = Boolean(gModal.group);
+    const out: AccountKey[] = [];
+    for (const p of state.providers) {
+      if (!p.enabled) continue;
+      if (sectionId && p.id !== sectionId) continue;
+      for (const a of state.accounts) {
+        if (a.providerId !== p.id) continue;
+        const eligible =
+          isAccountGroupEligible(state, a) ||
+          Boolean(
+            editing &&
+              a.authState !== "logged_out" &&
+              gModal.selectedMembers.some((m) => m.providerId === a.providerId && m.uuid === a.uuid)
+          );
+        if (eligible) {
+          out.push({ providerId: a.providerId, uuid: a.uuid });
+        }
+      }
+    }
+    for (const ext of state.externalAgents ?? []) {
+      const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+      if (sectionId && pid !== sectionId) continue;
+      out.push({ providerId: pid, uuid: ext.id });
+    }
+    return out;
+  };
+
+  document.querySelector("#group-member-select-all-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group" || modal.saving) return;
+    const gModal = modal;
+    const candidates = collectGroupSelectableMembers();
+    let capped = false;
+    for (const cand of candidates) {
+      if (gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)) {
+        continue;
+      }
+      if (gModal.selectedMembers.length >= 30) {
+        capped = true;
+        break;
+      }
+      gModal.selectedMembers.push(cand);
+    }
+    gModal.error = capped ? t("A group can contain up to 30 members") : undefined;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelector("#group-member-clear-all-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group" || modal.saving) return;
+    modal.selectedMembers = [];
+    modal.error = undefined;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-group-section-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group" || modal.saving) return;
+      const gModal = modal;
+      const sectionId = btn.dataset.groupSectionToggle;
+      if (!sectionId) return;
+      const sectionMembers = collectGroupSelectableMembers(sectionId);
+      const allSelected =
+        sectionMembers.length > 0 &&
+        sectionMembers.every((cand) =>
+          gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)
+        );
+      if (allSelected) {
+        gModal.selectedMembers = gModal.selectedMembers.filter((m) => m.providerId !== sectionId);
+        gModal.error = undefined;
+      } else {
+        let capped = false;
+        for (const cand of sectionMembers) {
+          if (gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)) {
+            continue;
+          }
+          if (gModal.selectedMembers.length >= 30) {
+            capped = true;
+            break;
+          }
+          gModal.selectedMembers.push(cand);
+        }
+        gModal.error = capped ? t("A group can contain up to 30 members") : undefined;
+      }
+      rerenderPreservingScroll();
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-toggle-group-member]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "group" || modal.saving) return;
@@ -25159,6 +25429,33 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const confirmBtn = document.querySelector<HTMLButtonElement>("#modal-confirm-btn");
       if (confirmBtn) {
         confirmBtn.disabled = modal.selectedMembers.length === 0;
+      }
+      const gModal = modal;
+      const clearAllBtn = document.querySelector<HTMLButtonElement>("#group-member-clear-all-btn");
+      if (clearAllBtn) {
+        clearAllBtn.disabled = gModal.selectedMembers.length === 0;
+      }
+      const selectAllBtn = document.querySelector<HTMLButtonElement>("#group-member-select-all-btn");
+      if (selectAllBtn) {
+        const allCands = collectGroupSelectableMembers();
+        selectAllBtn.disabled =
+          allCands.length === 0 ||
+          gModal.selectedMembers.length >= 30 ||
+          allCands.every((cand) =>
+            gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)
+          );
+      }
+      const sectionToggleBtn = document.querySelector<HTMLButtonElement>(
+        `[data-group-section-toggle="${CSS.escape(pid)}"]`
+      );
+      if (sectionToggleBtn) {
+        const secCands = collectGroupSelectableMembers(pid);
+        const secAll =
+          secCands.length > 0 &&
+          secCands.every((cand) =>
+            gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)
+          );
+        sectionToggleBtn.textContent = secAll ? t("Clear") : t("Select all");
       }
       document.querySelector("#modal-error-box")?.remove();
     });
@@ -28020,7 +28317,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const act = btn.dataset.cmdAction;
       const payload = btn.dataset.cmdPayload || "";
       await setModal({ kind: "none" });
-      if (act === "open-account") {
+      if (act === "create-group") {
+        if (snapshot) {
+          await openCreateGroupModal(snapshot);
+        }
+      } else if (act === "open-account") {
         await openAccountModal();
       } else if (act === "switch-account") {
         const [pid, uuid] = payload.split("::");
@@ -28689,10 +28990,41 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (target?.closest(".group-round-toggle")) {
-      groupRoundExpanded = !groupRoundExpanded;
+      if (snapshot && isMobilePlatform(snapshot.platform)) {
+        groupRoundExpanded = !groupRoundExpanded;
+      } else {
+        desktopGroupRoundExpanded = !desktopGroupRoundExpanded;
+      }
       const liveSlot = document.querySelector<HTMLElement>("#group-live-status-slot");
       const grp = snapshot?.groupChats.find((g) => g.id === snapshot?.activeGroupId);
-      if (liveSlot && snapshot && grp) liveSlot.innerHTML = renderGroupLiveStatusSlotHtml(snapshot, grp);
+      if (liveSlot && snapshot && grp) {
+        liveSlot.innerHTML = renderGroupLiveStatusSlotHtml(snapshot, grp);
+        bindGroupLiveStatusEvents();
+      }
+      return;
+    }
+    const roundChipBtn = target?.closest<HTMLButtonElement>("[data-round-jump-msg-id]");
+    if (roundChipBtn) {
+      const msgId = roundChipBtn.dataset.roundJumpMsgId;
+      if (msgId) {
+        const hitEl = document.querySelector<HTMLElement>(
+          `.group-msg[data-msg-id="${CSS.escape(msgId)}"]`
+        );
+        if (hitEl) {
+          const behavior: ScrollBehavior =
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+            appearanceConfig.reduceMotion
+              ? "auto"
+              : "smooth";
+          hitEl.scrollIntoView({ behavior, block: "center" });
+          hitEl.classList.add("is-search-hit");
+          window.setTimeout(() => {
+            hitEl.classList.remove("is-search-hit");
+          }, 1800);
+        } else {
+          pendingScrollMessageId = msgId;
+        }
+      }
       return;
     }
     const historyButton = target?.closest<HTMLButtonElement>("button[data-history-owner]");
