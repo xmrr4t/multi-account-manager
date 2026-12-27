@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.4.0...v1.5.0) (2026-12-27)
+
+
+### Features
+
+* **muse:** add native in_reply_to threading and static Muse avatar ([d4e89ab](https://github.com/xmrr4t/multi-account-manager/commit/d4e89ab5c6197aa8757be2815b2228bcee602644))
+
 ## [v1.4.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.3.0...v1.4.0) (2026-12-27)
 
 
