@@ -1910,6 +1910,7 @@ pub async fn send_and_stream_reply_with_meta(
       text,
       media,
       thread_url: Some(thread_url),
+      remote_message_id: assistant_remote_id.clone(),
     },
     last_event_id,
     user_remote_id: acc.expected_user_msg_id,

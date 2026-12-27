@@ -3125,6 +3125,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
     };
 
     const extractAvatar = () => {
+      if (host === 'muse.ai' || host.endsWith('.muse.ai')) return '';
       const avatarNow = Date.now();
       if (window.__mamAvatarData && avatarNow - (window.__mamAvatarCheckedAt || 0) < 120000) {
         return window.__mamAvatarData;
@@ -3178,9 +3179,6 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       const rawSrcKey = target.currentSrc || target.src || target.poster || '';
       const srcKey = rawSrcKey ? ('v3:' + rawSrcKey) : '';
       if (srcKey && window.__mamAvatarKey === srcKey && window.__mamAvatarData) {
-        if (target.tagName === 'VIDEO') {
-          startVideoApngCapture(target, srcKey, target.videoWidth, target.videoHeight);
-        }
         window.__mamAvatarCheckedAt = avatarNow;
         return window.__mamAvatarData;
       }
@@ -3212,9 +3210,6 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
           window.__mamAvatarKey = srcKey;
           window.__mamAvatarData = dataUrl;
           window.__mamAvatarCheckedAt = avatarNow;
-          if (target.tagName === 'VIDEO' && srcKey) {
-            startVideoApngCapture(target, srcKey, sw, sh);
-          }
           return dataUrl;
         }
       } catch (_) {}

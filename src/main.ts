@@ -2173,7 +2173,7 @@ const ICON_PIN = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
 const ICON_SYNC = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
 const ICON_QR_SCAN = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" x2="17" y1="12" y2="12"/></svg>`;
 const ICON_COPY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
-const ICON_QUOTE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4Z"/><path d="M20 17h-4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4Z"/></svg>`;
+const ICON_REPLY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>`;
 const ICON_SEARCH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 const ICON_EXPORT = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`;
 const ICON_CONTACTS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
@@ -6940,255 +6940,11 @@ function resolveGroupMessageSenderName(state: ManagerSnapshot, msg: GroupChatMes
   return msg.senderName;
 }
 
-const cutoutAvatarCache = new Map<string, string>();
-const cutoutAvatarPending = new Set<string>();
-
-function isApngDataUrl(dataUrl: string): boolean {
-  if (!dataUrl.startsWith("data:image/png;base64,")) return false;
-  try {
-    const b64 = dataUrl.slice("data:image/png;base64,".length, "data:image/png;base64,".length + 128);
-    const pad = b64.length % 4 === 0 ? b64 : b64.slice(0, b64.length - (b64.length % 4));
-    return atob(pad).includes("acTL");
-  } catch {
-    return false;
-  }
-}
-
-function drawImageSteppedSquare(
-  src: CanvasImageSource,
-  sw: number,
-  sh: number,
-  targetSize: number
-): HTMLCanvasElement {
-  const side = Math.min(sw, sh);
-  const sx = (sw - side) / 2;
-  const sy = (sh - side) / 2;
-  let curSize = side;
-  let curCanvas: HTMLCanvasElement | null = null;
-  if (curSize > targetSize * 2) {
-    let step = Math.max(targetSize, Math.round(curSize / 2));
-    const first = document.createElement("canvas");
-    first.width = step;
-    first.height = step;
-    const fCtx = first.getContext("2d");
-    if (fCtx) {
-      fCtx.imageSmoothingEnabled = true;
-      fCtx.imageSmoothingQuality = "high";
-      fCtx.drawImage(src, sx, sy, side, side, 0, 0, step, step);
-      curCanvas = first;
-      curSize = step;
-      while (curSize > targetSize * 2) {
-        step = Math.max(targetSize, Math.round(curSize / 2));
-        const next = document.createElement("canvas");
-        next.width = step;
-        next.height = step;
-        const nCtx = next.getContext("2d");
-        if (!nCtx) break;
-        nCtx.imageSmoothingEnabled = true;
-        nCtx.imageSmoothingQuality = "high";
-        nCtx.drawImage(curCanvas, 0, 0, curSize, curSize, 0, 0, step, step);
-        curCanvas = next;
-        curSize = step;
-      }
-    }
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = targetSize;
-  canvas.height = targetSize;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    if (curCanvas) {
-      ctx.drawImage(curCanvas, 0, 0, curSize, curSize, 0, 0, targetSize, targetSize);
-    } else {
-      ctx.drawImage(src, sx, sy, side, side, 0, 0, targetSize, targetSize);
-    }
-  }
-  return canvas;
-}
-
-function processMuseCutoutAvatarAsync(rawUrl: string): void {
-  if (cutoutAvatarCache.has(rawUrl) || cutoutAvatarPending.has(rawUrl)) return;
-  cutoutAvatarPending.add(rawUrl);
-  const img = new Image();
-  img.onload = () => {
-    try {
-      const nw = img.naturalWidth || img.width || 192;
-      const nh = img.naturalHeight || img.height || 192;
-      const size = Math.max(128, Math.min(256, Math.min(nw, nh)));
-      const canvas = drawImageSteppedSquare(img, nw, nh, size);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("no ctx");
-      const imgData = ctx.getImageData(0, 0, size, size);
-      const px = imgData.data;
-      let borderTotal = 0;
-      let borderDark = 0;
-      const isDark = (i: number) =>
-        px[i + 3] > 20 && Math.max(px[i], px[i + 1], px[i + 2]) <= 20;
-      for (let x = 0; x < size; x++) {
-        for (const y of [0, size - 1]) {
-          const i = (y * size + x) * 4;
-          if (px[i + 3] > 20) {
-            borderTotal++;
-            if (isDark(i)) borderDark++;
-          }
-        }
-      }
-      for (let y = 1; y < size - 1; y++) {
-        for (const x of [0, size - 1]) {
-          const i = (y * size + x) * 4;
-          if (px[i + 3] > 20) {
-            borderTotal++;
-            if (isDark(i)) borderDark++;
-          }
-        }
-      }
-      let outUrl = rawUrl;
-      if (borderTotal >= 8 && borderDark / borderTotal >= 0.65) {
-        const total = size * size;
-        const visited = new Uint8Array(total);
-        const queue = new Int32Array(total);
-        let head = 0;
-        let tail = 0;
-        const pushIfBg = (x: number, y: number) => {
-          const p = y * size + x;
-          if (visited[p]) return;
-          const idx = p * 4;
-          if (px[idx + 3] === 0) {
-            visited[p] = 1;
-            queue[tail++] = p;
-            return;
-          }
-          const maxC = Math.max(px[idx], px[idx + 1], px[idx + 2]);
-          const minC = Math.min(px[idx], px[idx + 1], px[idx + 2]);
-          if (maxC <= 18 && maxC - minC <= 14) {
-            visited[p] = 1;
-            queue[tail++] = p;
-          }
-        };
-        for (let x = 0; x < size; x++) {
-          pushIfBg(x, 0);
-          pushIfBg(x, size - 1);
-        }
-        for (let y = 1; y < size - 1; y++) {
-          pushIfBg(0, y);
-          pushIfBg(size - 1, y);
-        }
-        while (head < tail) {
-          const p = queue[head++];
-          const x = p % size;
-          const y = (p - x) / size;
-          px[p * 4 + 3] = 0;
-          if (x > 0) pushIfBg(x - 1, y);
-          if (x + 1 < size) pushIfBg(x + 1, y);
-          if (y > 0) pushIfBg(x, y - 1);
-          if (y + 1 < size) pushIfBg(x, y + 1);
-        }
-        const edgeRing = new Uint8Array(total);
-        let minX = size, minY = size, maxX = -1, maxY = -1;
-        for (let y = 0; y < size; y++) {
-          for (let x = 0; x < size; x++) {
-            const p = y * size + x;
-            const idx = p * 4;
-            if (!visited[p] && px[idx + 3] > 0) {
-              const touchesBg =
-                (x > 0 && visited[p - 1]) ||
-                (x + 1 < size && visited[p + 1]) ||
-                (y > 0 && visited[p - size]) ||
-                (y + 1 < size && visited[p + size]);
-              if (touchesBg) {
-                edgeRing[p] = 1;
-                const maxC = Math.max(px[idx], px[idx + 1], px[idx + 2]);
-                if (maxC <= 46) {
-                  px[idx + 3] = Math.round(px[idx + 3] * Math.max(0.08, (maxC - 12) / 36));
-                }
-              }
-            }
-          }
-        }
-        for (let y = 0; y < size; y++) {
-          for (let x = 0; x < size; x++) {
-            const p = y * size + x;
-            const idx = p * 4;
-            if (!visited[p] && !edgeRing[p] && px[idx + 3] > 0) {
-              const nearEdge =
-                (x > 0 && edgeRing[p - 1]) ||
-                (x + 1 < size && edgeRing[p + 1]) ||
-                (y > 0 && edgeRing[p - size]) ||
-                (y + 1 < size && edgeRing[p + size]);
-              if (nearEdge) {
-                const maxC = Math.max(px[idx], px[idx + 1], px[idx + 2]);
-                if (maxC <= 32) {
-                  px[idx + 3] = Math.round(px[idx + 3] * Math.max(0.45, (maxC - 8) / 28));
-                }
-              }
-            }
-            if (px[idx + 3] > 24) {
-              if (x < minX) minX = x;
-              if (y < minY) minY = y;
-              if (x > maxX) maxX = x;
-              if (y > maxY) maxY = y;
-            }
-          }
-        }
-        ctx.putImageData(imgData, 0, 0);
-        const outCanvas = document.createElement("canvas");
-        outCanvas.width = size;
-        outCanvas.height = size;
-        const outCtx = outCanvas.getContext("2d");
-        if (outCtx && maxX >= minX && maxY >= minY) {
-          outCtx.imageSmoothingEnabled = true;
-          outCtx.imageSmoothingQuality = "high";
-          const cx = (minX + maxX + 1) / 2;
-          const cy = (minY + maxY + 1) / 2;
-          const span = Math.max(maxX - minX + 1, maxY - minY + 1, Math.round(size * 0.4));
-          const padSpan = Math.min(size, Math.round(span * 1.12));
-          const half = padSpan / 2;
-          const sx0 = Math.max(0, Math.floor(cx - half));
-          const sy0 = Math.max(0, Math.floor(cy - half));
-          const sx1 = Math.min(size, Math.ceil(cx + half));
-          const sy1 = Math.min(size, Math.ceil(cy + half));
-          const sw = Math.max(1, sx1 - sx0);
-          const sh = Math.max(1, sy1 - sy0);
-          const scale = size / padSpan;
-          outCtx.drawImage(canvas, sx0, sy0, sw, sh, (sx0 - (cx - half)) * scale, (sy0 - (cy - half)) * scale, sw * scale, sh * scale);
-          const encoded = outCanvas.toDataURL("image/webp", 0.92) || outCanvas.toDataURL("image/png");
-          if (encoded.startsWith("data:image/")) outUrl = encoded;
-        }
-      }
-      if (cutoutAvatarCache.size > 64) cutoutAvatarCache.clear();
-      cutoutAvatarCache.set(rawUrl, outUrl);
-      if (outUrl !== rawUrl) {
-        document.querySelectorAll<HTMLImageElement>("img").forEach((el) => {
-          if (el.getAttribute("src") === rawUrl) el.src = outUrl;
-        });
-      }
-    } catch {
-      cutoutAvatarCache.set(rawUrl, rawUrl);
-    } finally {
-      cutoutAvatarPending.delete(rawUrl);
-    }
-  };
-  img.onerror = () => {
-    cutoutAvatarPending.delete(rawUrl);
-  };
-  img.src = rawUrl;
-}
-
 function resolveAccountAvatarUrl(
   acc?: { providerId?: string; avatarUrl?: string | null } | null
 ): string | undefined {
+  if (acc?.providerId === "muse") return "/logos/muse-avatar.webp";
   if (acc?.avatarUrl) {
-    if (
-      acc.providerId === "muse" &&
-      acc.avatarUrl.startsWith("data:image/") &&
-      !isApngDataUrl(acc.avatarUrl)
-    ) {
-      const cached = cutoutAvatarCache.get(acc.avatarUrl);
-      if (cached) return cached;
-      processMuseCutoutAvatarAsync(acc.avatarUrl);
-    }
     return acc.avatarUrl;
   }
   if (acc?.providerId === "dot") return "/logos/dot.png";
@@ -15979,7 +15735,7 @@ function renderGroupMessagesHtml(
                   ? `<div class="group-msg-text md-rendered"></div>`
                   : "";
               const quoteUserBtnHtml = msg.content.trim()
-                ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Quote reply")}" aria-label="${tHtml("Quote reply")}" type="button">${ICON_QUOTE}</button>`
+                ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Reply")}" aria-label="${tHtml("Reply")}" type="button">${ICON_REPLY}</button>`
                 : "";
               return `
                 ${timeDividerHtml}
@@ -16088,7 +15844,7 @@ function renderGroupMessagesHtml(
               ? `<button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Save to shared context")}" aria-label="${tHtml("Save to shared context")}" type="button">${ICON_PIN}</button>`
               : "";
             const quoteBtnHtml = msg.content.trim()
-              ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Quote reply")}" aria-label="${tHtml("Quote reply")}" type="button">${ICON_QUOTE}</button>`
+              ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Reply")}" aria-label="${tHtml("Reply")}" type="button">${ICON_REPLY}</button>`
               : "";
             const copyBtnHtml = msg.content.trim()
               ? `${quoteBtnHtml}<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Copy message")}" aria-label="${tHtml("Copy message")}" type="button">${ICON_COPY}</button><button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Save to notebook")}" aria-label="${tHtml("Save to notebook")}" type="button">${ICON_NOTEBOOK_SM}</button>`
@@ -16704,7 +16460,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 activeQuoteMsg
                   ? `<div class="group-quote-bar">
                       <span class="group-quote-bar-text">${tHtml("Replying to")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("Me") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>: ${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
-                      <button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("Cancel quote")}" aria-label="${tHtml("Cancel quote")}">×</button>
+                      <button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("Cancel reply")}" aria-label="${tHtml("Cancel reply")}">×</button>
                     </div>`
                   : ""
               }

@@ -468,6 +468,9 @@ impl SessionManager {
         }
       } else {
         let muse_group_title = format!("Grup Multi-Agen · {group_name}");
+        let muse_in_reply_to = self
+          .resolve_native_muse_reply_to_id(group_id, member_key, msg_id, user_msg_id)
+          .await;
         Box::pin(self.send_muse_group_protocol_with_tracking(
           &base_key,
           &muse_group_title,
@@ -475,6 +478,7 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           &prompt,
+          muse_in_reply_to.as_deref(),
           &user_uploads,
           Some(prog_tx.clone()),
           Some(&checkpoint),
@@ -560,6 +564,14 @@ impl SessionManager {
         self
           .record_group_context_delivery(group_id, member_key, msg_id, 0, fingerprint, context_ids)
           .await;
+        if let Some(ref remote_mid) = reply.remote_message_id {
+          let mut locked = self.inner.lock().await;
+          if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+            if let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) {
+              m.remote_id = Some(remote_mid.clone());
+            }
+          }
+        }
         if let Some((_, Some(ref remote_aid))) = cue_followup_meta {
           let mut locked = self.inner.lock().await;
           if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {

@@ -2365,6 +2365,80 @@
     assert!(p_quote.contains("Kesimpulan-Akhir-M701"));
     assert!(!p_quote.contains("alice"));
 
+    {
+      let mut locked = mgr.inner.lock().await;
+      let fp_muse = SessionManager::compute_group_knowledge_fingerprint(
+        &locked.store.group_chats[0],
+        &k_muse,
+      );
+      locked
+        .group_context_synced
+        .insert((group_id.clone(), k_muse.clone()), (1, fp_muse));
+      locked.store.group_chats[0]
+        .messages
+        .iter_mut()
+        .find(|m| m.id == "m1-muse")
+        .unwrap()
+        .remote_id = Some("muse-mid-701".to_string());
+    }
+    assert_eq!(
+      mgr
+        .resolve_native_muse_reply_to_id(&group_id, &k_muse, "a2-hark", "u2-ask")
+        .await
+        .as_deref(),
+      Some("muse-mid-701")
+    );
+    assert_eq!(
+      mgr
+        .resolve_native_muse_reply_to_id(&group_id, &k_hark, "a2-hark", "u2-ask")
+        .await,
+      None
+    );
+    let (_, _, p_muse_native_quote, _, _) = mgr
+      .build_turn_prompt_for_member(
+        &group_id,
+        &k_muse,
+        1,
+        "a2-hark",
+        "u2-ask",
+        "jam berapa sekarang?",
+        None,
+        0,
+      )
+      .await
+      .unwrap();
+    assert_eq!(p_muse_native_quote, "jam berapa sekarang?");
+    {
+      let mut locked = mgr.inner.lock().await;
+      locked.store.group_chats[0]
+        .messages
+        .iter_mut()
+        .find(|m| m.id == "m1-muse")
+        .unwrap()
+        .remote_id = None;
+    }
+    assert_eq!(
+      mgr
+        .resolve_native_muse_reply_to_id(&group_id, &k_muse, "a2-hark", "u2-ask")
+        .await,
+      None
+    );
+    let (_, _, p_muse_fallback_quote, _, _) = mgr
+      .build_turn_prompt_for_member(
+        &group_id,
+        &k_muse,
+        1,
+        "a2-hark",
+        "u2-ask",
+        "jam berapa sekarang?",
+        None,
+        0,
+      )
+      .await
+      .unwrap();
+    assert!(p_muse_fallback_quote.contains("[Pesan yang dikutip (Muse1)]"));
+    assert!(p_muse_fallback_quote.contains("Kesimpulan-Akhir-M701"));
+
     mgr
       .update_group_workflow(group_id.clone(), GroupWorkflowMode::Parallel, 2, None, Some(true), None, None)
       .await

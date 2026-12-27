@@ -1223,6 +1223,7 @@ pub async fn send_and_stream_reply(
     text: final_text,
     media,
     thread_url,
+    remote_message_id: None,
   })
 }
 

@@ -3123,6 +3123,14 @@ impl SessionManager {
           if final_text.is_empty() && !has_media {
             return Err("Server Muse belum menghasilkan balasan yang dapat disinkronkan".to_string());
           }
+          if let Some(ref remote_mid) = reply.remote_message_id {
+            let mut locked = self.inner.lock().await;
+            if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+              if let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) {
+                m.remote_id = Some(remote_mid.clone());
+              }
+            }
+          }
           self
             .update_group_message_state(
               app,
@@ -4075,6 +4083,56 @@ impl SessionManager {
     delivered.retain(|id| retained_ids.contains(id));
   }
 
+  fn resolve_native_muse_reply_to_id_in_group(
+    group: &GroupChatRecord,
+    member_key: &AccountKey,
+    cutoff: usize,
+    user_msg_id: &str,
+  ) -> Option<String> {
+    if !member_key.provider_id.is_muse() {
+      return None;
+    }
+    let user_msg = group.messages.iter().find(|m| m.id == user_msg_id)?;
+    let reply_to_id = user_msg.reply_to_id.as_deref()?;
+    let quoted = group.messages[..cutoff].iter().find(|m| m.id == reply_to_id)?;
+    if quoted.role != "assistant" {
+      return None;
+    }
+    let same_member = quoted
+      .sender
+      .as_ref()
+      .is_some_and(|sk| base_account_key(sk) == base_account_key(member_key));
+    if !same_member {
+      return None;
+    }
+    quoted
+      .remote_id
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToString::to_string)
+  }
+
+  pub(super) async fn resolve_native_muse_reply_to_id(
+    &self,
+    group_id: &str,
+    member_key: &AccountKey,
+    msg_id: &str,
+    user_msg_id: &str,
+  ) -> Option<String> {
+    if !member_key.provider_id.is_muse() {
+      return None;
+    }
+    let locked = self.inner.lock().await;
+    let group = locked.store.group_chats.iter().find(|g| g.id == group_id)?;
+    let cutoff = group
+      .messages
+      .iter()
+      .position(|m| m.id == msg_id)
+      .unwrap_or(group.messages.len());
+    Self::resolve_native_muse_reply_to_id_in_group(group, member_key, cutoff, user_msg_id)
+  }
+
   pub(super) async fn build_turn_prompt_for_member(
     &self,
     group_id: &str,
@@ -4201,38 +4259,45 @@ impl SessionManager {
     let quoted_msg_opt = user_msg_opt
       .and_then(|um| um.reply_to_id.as_deref())
       .and_then(|rid| group.messages[..cutoff].iter().find(|m| m.id == rid));
-    let quoted_block = quoted_msg_opt.and_then(|qm| {
-      let text = if qm.role == "user" {
-        let stripped = Self::strip_routing_mentions(&qm.content, &member_pairs);
-        let trimmed = stripped.trim();
-        if trimmed.is_empty() {
-          None
+    let native_muse_reply_to_id =
+      Self::resolve_native_muse_reply_to_id_in_group(group, member_key, cutoff, user_msg_id);
+    let quoted_block = if native_muse_reply_to_id.is_some() {
+      None
+    } else {
+      quoted_msg_opt.and_then(|qm| {
+        let text = if qm.role == "user" {
+          let stripped = Self::strip_routing_mentions(&qm.content, &member_pairs);
+          let trimmed = stripped.trim();
+          if trimmed.is_empty() {
+            None
+          } else {
+            Some(trimmed.chars().take(2000).collect::<String>())
+          }
         } else {
-          Some(trimmed.chars().take(2000).collect::<String>())
-        }
-      } else {
-        Self::sanitize_history_assistant_text_with_limit(&qm.content, 2000)
-      }?;
-      let speaker = if qm.role == "user" {
-        "Pengguna".to_string()
-      } else {
-        let raw_speaker = qm
-          .sender
-          .as_ref()
-          .and_then(|sk| Self::resolve_member_alias_locked(&locked, sk))
-          .unwrap_or_else(|| qm.sender_name.clone());
-        Self::format_safe_speaker_label(&raw_speaker, qm.sender.as_ref())
-      };
-      Some(if is_hark {
-        format!("Kutipan ({speaker}):\n{text}")
-      } else {
-        format!("[Pesan yang dikutip ({speaker})]\n{text}")
+          Self::sanitize_history_assistant_text_with_limit(&qm.content, 2000)
+        }?;
+        let speaker = if qm.role == "user" {
+          "Pengguna".to_string()
+        } else {
+          let raw_speaker = qm
+            .sender
+            .as_ref()
+            .and_then(|sk| Self::resolve_member_alias_locked(&locked, sk))
+            .unwrap_or_else(|| qm.sender_name.clone());
+          Self::format_safe_speaker_label(&raw_speaker, qm.sender.as_ref())
+        };
+        Some(if is_hark {
+          format!("Kutipan ({speaker}):\n{text}")
+        } else {
+          format!("[Pesan yang dikutip ({speaker})]\n{text}")
+        })
       })
-    });
+    };
+    let has_quoted_target = quoted_block.is_some() || native_muse_reply_to_id.is_some();
 
     let mut mentioned_blocks: Vec<String> = Vec::new();
     let mut mentioned_msg_ids: HashSet<String> = HashSet::new();
-    if quoted_block.is_none() && group.cross_member_context && stage_clean.is_none() {
+    if !has_quoted_target && group.cross_member_context && stage_clean.is_none() {
       let q_lower = clean_question.to_lowercase();
       let mut candidates: Vec<(&AccountKey, String)> = member_pairs
         .iter()
@@ -4290,7 +4355,7 @@ impl SessionManager {
       !member_key.provider_id.is_external() && delivered.is_some_and(|ids| ids.contains(&message.id))
     };
     let mut context_ids = mentioned_msg_ids.iter().cloned().collect::<Vec<_>>();
-    if quoted_block.is_some() {
+    if has_quoted_target {
       context_ids.extend(quoted_msg_opt.map(|message| message.id.clone()));
     }
 
@@ -4366,7 +4431,7 @@ impl SessionManager {
       let mut user_sections: Vec<String> = Vec::new();
       if let Some(ref qb) = quoted_block {
         user_sections.push(qb.clone());
-      } else if group.cross_member_context {
+      } else if !has_quoted_target && group.cross_member_context {
         for mb in &mentioned_blocks {
           user_sections.push(mb.clone());
         }
@@ -4433,7 +4498,7 @@ impl SessionManager {
       return Some((system_section, user_section, full_prompt, fingerprint, context_ids));
     }
 
-    let include_general_history = quoted_block.is_none() && (group.cross_member_context || stage_clean.is_some());
+    let include_general_history = !has_quoted_target && (group.cross_member_context || stage_clean.is_some());
     let history_lines = if include_general_history {
       group.messages[..cutoff]
         .iter()

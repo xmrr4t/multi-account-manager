@@ -4842,6 +4842,13 @@ async fn try_recover_muse_reply_from_history(
         entries = muse_history_turn(&hist_val, "", Some(&state.seen_message_ids));
       }
       let recovered = extract_muse_reply_text_from_entries(&entries);
+      if let Some(mid) = entries
+        .iter()
+        .rev()
+        .find_map(|e| muse_field(e, "message_id").or_else(|| muse_field(e, "id")))
+      {
+        state.last_assistant_message_id = Some(mid.to_string());
+      }
       let rec_trim = recovered.trim();
       let cur_trim = state.reply_text.trim();
       if !rec_trim.is_empty()
@@ -4959,6 +4966,7 @@ struct MuseStreamState {
   root_agent_id: Option<String>,
   active_subagent_count: u64,
   appended_msg_ids: HashSet<String>,
+  last_assistant_message_id: Option<String>,
   last_emit_at: Instant,
   last_emit_len: usize,
   last_text_at: Instant,
@@ -5131,6 +5139,7 @@ fn append_muse_bubble_text(
   if state.reply_text.trim() == clean || state.reply_text.contains(clean) {
     if let Some(mid) = msg_id {
       state.appended_msg_ids.insert(mid.to_string());
+      state.last_assistant_message_id = Some(mid.to_string());
     }
     return false;
   }
@@ -5140,6 +5149,7 @@ fn append_muse_bubble_text(
   state.reply_text.push_str(clean);
   if let Some(mid) = msg_id {
     state.appended_msg_ids.insert(mid.to_string());
+    state.last_assistant_message_id = Some(mid.to_string());
   }
   state.last_text_at = Instant::now();
   if let Some(ref tx) = progress_tx {
@@ -5415,6 +5425,7 @@ async fn process_muse_event_line(
           state.cur_msg_has_text = true;
           if let Some(mid) = muse_event_message_id(&ev, payload) {
             state.appended_msg_ids.insert(mid.to_string());
+            state.last_assistant_message_id = Some(mid.to_string());
           }
         }
         state.settle_deadline = None;
@@ -5716,11 +5727,13 @@ async fn process_muse_event_line(
         state.reply_text.push_str(&msg_text);
         if let Some(ref mid) = msg_id_owned {
           state.appended_msg_ids.insert(mid.clone());
+          state.last_assistant_message_id = Some(mid.clone());
         }
         appended = true;
       } else if state.cur_msg_has_text {
         if let Some(ref mid) = msg_id_owned {
           state.appended_msg_ids.insert(mid.clone());
+          state.last_assistant_message_id = Some(mid.clone());
         }
       }
       if !extra_links.is_empty() {
@@ -6247,6 +6260,7 @@ async fn stream_muse_reply_core_ext(
     root_agent_id: None,
     active_subagent_count: 0,
     appended_msg_ids: HashSet::new(),
+    last_assistant_message_id: None,
     last_emit_at: Instant::now(),
     last_emit_len: 0,
     last_text_at: Instant::now(),
@@ -6351,6 +6365,7 @@ async fn stream_muse_reply_core_ext(
               text: state.reply_text,
               media: state.media,
               thread_url: None,
+              remote_message_id: state.last_assistant_message_id,
             }),
             state.captured_candidates,
           );
@@ -6540,6 +6555,7 @@ async fn stream_muse_reply_core_ext(
                 text: state.reply_text,
                 media: state.media,
                 thread_url: None,
+                remote_message_id: state.last_assistant_message_id,
               }),
               state.captured_candidates,
             );
@@ -6549,6 +6565,7 @@ async fn stream_muse_reply_core_ext(
               text: "Permintaan persetujuan Muse telah ditolak, tugas dihentikan.".to_string(),
               media: Vec::new(),
               thread_url: None,
+              remote_message_id: None,
             }),
             state.captured_candidates,
           );
@@ -6602,6 +6619,7 @@ async fn stream_muse_reply_core_ext(
               text: state.reply_text,
               media: state.media,
               thread_url: None,
+              remote_message_id: state.last_assistant_message_id,
             }),
             state.captured_candidates,
           );
@@ -6647,6 +6665,7 @@ async fn stream_muse_reply_core_ext(
                   text: state.reply_text,
                   media: state.media,
                   thread_url: None,
+                  remote_message_id: state.last_assistant_message_id,
                 }),
                 state.captured_candidates,
               );
@@ -7048,6 +7067,7 @@ async fn stream_muse_reply_core_ext(
         text: state.reply_text,
         media: state.media,
         thread_url: None,
+        remote_message_id: state.last_assistant_message_id,
       }),
       state.captured_candidates,
     )
@@ -7057,6 +7077,7 @@ async fn stream_muse_reply_core_ext(
         text: "Permintaan persetujuan Muse telah ditolak, tugas dihentikan.".to_string(),
         media: Vec::new(),
         thread_url: None,
+        remote_message_id: None,
       }),
       state.captured_candidates,
     )
@@ -7457,6 +7478,7 @@ pub async fn send_side_chat_prompt_with_title(
             text,
             media: Vec::new(),
             thread_url: None,
+            remote_message_id: msg_id.map(ToString::to_string),
           });
         }
       }
@@ -7555,6 +7577,7 @@ pub async fn send_group_session_stream_reply(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   prompt: &str,
+  in_reply_to: Option<&str>,
   attachments: &[DirectUploadAttachment],
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   auto_approve: Option<&MuseInlineAutoApprove<'_>>,
@@ -7582,6 +7605,7 @@ pub async fn send_group_session_stream_reply(
       cookie_header,
       Some(&bound_sid),
       prompt,
+      in_reply_to,
       attachments,
       progress_tx.clone(),
       auto_approve,
@@ -7620,6 +7644,7 @@ pub async fn send_group_session_stream_reply(
       cookie_header,
       Some(&sid),
       prompt,
+      in_reply_to,
       attachments,
       progress_tx.clone(),
       auto_approve,
@@ -7690,6 +7715,7 @@ pub async fn send_side_chat_stream_reply(
       cookie_header,
       Some(&sid),
       prompt,
+      None,
       attachments,
       progress_tx.clone(),
       auto_approve,
@@ -7745,6 +7771,7 @@ async fn send_and_stream_reply_in_session(
     cookie_header,
     session_id,
     prompt,
+    None,
     attachments,
     progress_tx,
     auto_approve,
@@ -7760,6 +7787,7 @@ async fn send_on_connected_muse(
   cookie_header: &str,
   session_id: Option<&str>,
   prompt: &str,
+  in_reply_to: Option<&str>,
   attachments: &[DirectUploadAttachment],
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   auto_approve: Option<&MuseInlineAutoApprove<'_>>,
@@ -7842,6 +7870,9 @@ async fn send_on_connected_muse(
     });
     if let Some(sid) = clean_sid {
       chat_json["session_id"] = serde_json::Value::String(sid.to_string());
+    }
+    if let Some(reply_id) = in_reply_to.map(str::trim).filter(|s| !s.is_empty()) {
+      chat_json["in_reply_to"] = serde_json::Value::String(reply_id.to_string());
     }
     let chat_body = chat_json.to_string();
     let stream_sid = conn.alloc_stream_id();
@@ -8119,6 +8150,11 @@ pub async fn sync_session_reply_or_approval(
   };
   let text = extract_muse_reply_text_from_entries(&turn_entries);
   let cands = extract_muse_media_from_entries(&turn_entries);
+  let last_msg_id = turn_entries
+    .iter()
+    .rev()
+    .find_map(|e| muse_field(e, "message_id").or_else(|| muse_field(e, "id")))
+    .map(ToString::to_string);
   if text.trim().is_empty() && cands.is_empty() {
     return ProtocolOutcome::FallbackWebView(
       "Server Muse belum menghasilkan balasan untuk permintaan ini di sesi grup; silakan selesaikan konfirmasi lalu sinkronkan ulang"
@@ -8141,6 +8177,7 @@ pub async fn sync_session_reply_or_approval(
     root_agent_id: None,
     active_subagent_count: 0,
     appended_msg_ids: HashSet::new(),
+    last_assistant_message_id: last_msg_id,
     last_emit_at: Instant::now(),
     last_emit_len: 0,
     last_text_at: Instant::now(),
@@ -8167,6 +8204,7 @@ pub async fn sync_session_reply_or_approval(
     text: state.reply_text,
     media: state.media,
     thread_url: clean_sid.map(format_muse_session_thread_url),
+    remote_message_id: state.last_assistant_message_id,
   })
 }
 
@@ -9483,6 +9521,7 @@ mod tests {
       root_agent_id: Some("root-agent".to_string()),
       active_subagent_count: 1,
       appended_msg_ids: HashSet::new(),
+      last_assistant_message_id: None,
       last_emit_at: Instant::now(),
       last_emit_len: 0,
       last_text_at: Instant::now(),
@@ -9579,6 +9618,7 @@ mod tests {
       root_agent_id: Some("root".to_string()),
       active_subagent_count: 1,
       appended_msg_ids: HashSet::new(),
+      last_assistant_message_id: None,
       last_emit_at: Instant::now(),
       last_emit_len: 0,
       last_text_at: Instant::now(),

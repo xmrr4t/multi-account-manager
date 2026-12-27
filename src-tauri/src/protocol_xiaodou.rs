@@ -1607,6 +1607,7 @@ pub async fn send_and_stream_reply_in_channel(
     text: final_text,
     media: collected_media,
     thread_url,
+    remote_message_id: None,
   })
 }
 

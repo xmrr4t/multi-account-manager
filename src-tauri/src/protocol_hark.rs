@@ -1438,6 +1438,7 @@ async fn poll_hark_reply(
               text,
               media,
               thread_url: Some(format!("https://app.hark.com/chat/{cid}")),
+              remote_message_id: None,
             });
           }
         }

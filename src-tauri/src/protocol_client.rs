@@ -44,6 +44,7 @@ pub struct ProtocolReply {
   pub text: String,
   pub media: Vec<GroupMediaAttachment>,
   pub thread_url: Option<String>,
+  pub remote_message_id: Option<String>,
 }
 
 pub fn build_fresh_protocol_http_client(
