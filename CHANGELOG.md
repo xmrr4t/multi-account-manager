@@ -1,6 +1,13 @@
 # Changelog
 
-## [1.5.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.4.0...v1.5.0) (2026-12-27)
+## [v1.6.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.5.0...v1.6.0) (2026-12-27)
+
+
+### Features
+
+* **group-chat:** make max group chat members configurable ([4e346ee](https://github.com/xmrr4t/multi-account-manager/commit/4e346ee8240c5784ffd304ea750c3377f8c95f3c))
+
+## [v1.5.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.4.0...v1.5.0) (2026-12-27)
 
 
 ### Features
