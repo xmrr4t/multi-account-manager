@@ -1,6 +1,18 @@
 # Changelog
 
-## [1.3.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.2.1...v1.3.0) (2026-12-26)
+## [v1.4.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.3.0...v1.4.0) (2026-12-27)
+
+
+### Features
+
+* **group-chat:** improve Muse sync accuracy, round status UX, and quote targeting ([08395c9](https://github.com/xmrr4t/multi-account-manager/commit/08395c90c27f8a33c3f7499caa8c556bbe5bbb1d))
+
+
+### Bug Fixes
+
+* **startup:** eliminate theme flash and defer Windows window reveal ([cbf25eb](https://github.com/xmrr4t/multi-account-manager/commit/cbf25eb4501a214189627f924d75ba04152b96b6))
+
+## [v1.3.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.2.1...v1.3.0) (2026-12-26)
 
 
 ### Features
