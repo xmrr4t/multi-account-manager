@@ -227,11 +227,22 @@ pub const MAX_UI_ZOOM_PERCENT: u16 = 150;
 pub const MIN_WARM_DESKTOP_VIEWS: u8 = 2;
 pub const MAX_WARM_DESKTOP_VIEWS_LIMIT: u8 = 24;
 pub const DEFAULT_WARM_DESKTOP_VIEWS: u8 = 10;
+pub const MIN_GROUP_MEMBERS: u16 = 2;
+pub const MAX_GROUP_MEMBERS_LIMIT: u16 = 500;
+pub const DEFAULT_MAX_GROUP_MEMBERS: u16 = 30;
 pub const DEFAULT_IDLE_RECLAIM_MINS: u16 = 30;
 pub const MAX_IDLE_RECLAIM_MINS: u16 = 180;
 
 pub fn normalize_max_warm_desktop_views(raw: u8) -> u8 {
   raw.clamp(MIN_WARM_DESKTOP_VIEWS, MAX_WARM_DESKTOP_VIEWS_LIMIT)
+}
+
+pub fn normalize_max_group_members(raw: u16) -> u16 {
+  if raw == 0 {
+    0
+  } else {
+    raw.clamp(MIN_GROUP_MEMBERS, MAX_GROUP_MEMBERS_LIMIT)
+  }
 }
 
 pub fn normalize_idle_reclaim_mins(raw: u16) -> u16 {
@@ -240,6 +251,10 @@ pub fn normalize_idle_reclaim_mins(raw: u16) -> u16 {
 
 fn default_max_warm_desktop_views() -> u8 {
   DEFAULT_WARM_DESKTOP_VIEWS
+}
+
+fn default_max_group_members() -> u16 {
+  DEFAULT_MAX_GROUP_MEMBERS
 }
 
 fn default_idle_reclaim_mins() -> u16 {
@@ -798,6 +813,8 @@ pub struct AppSettings {
   pub isolate_same_proxy_keep_alive: bool,
   #[serde(default = "default_max_warm_desktop_views")]
   pub max_warm_desktop_views: u8,
+  #[serde(default = "default_max_group_members")]
+  pub max_group_members: u16,
   #[serde(default = "default_idle_reclaim_mins")]
   pub idle_reclaim_mins: u16,
   #[serde(default = "default_silent_sync_interval_mins")]
@@ -861,6 +878,7 @@ impl Default for AppSettings {
       muse_auto_approve: MuseAutoApproveConfig::default(),
       isolate_same_proxy_keep_alive: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
+      max_group_members: default_max_group_members(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
       enable_protocol_transport: true,
@@ -2329,6 +2347,13 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_u64())
     {
       settings.max_warm_desktop_views = normalize_max_warm_desktop_views(max_warm.min(u8::MAX as u64) as u8);
+    }
+    if let Some(max_members) = settings_obj
+      .get("maxGroupMembers")
+      .or_else(|| settings_obj.get("max_group_members"))
+      .and_then(|v| v.as_u64())
+    {
+      settings.max_group_members = normalize_max_group_members(max_members.min(u16::MAX as u64) as u16);
     }
     if let Some(reclaim_mins) = settings_obj
       .get("idleReclaimMins")

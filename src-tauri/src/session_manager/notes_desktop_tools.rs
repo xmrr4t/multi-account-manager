@@ -2991,6 +2991,7 @@ impl SessionManager {
     muse_auto_approve: Option<MuseAutoApproveConfig>,
     isolate_same_proxy_keep_alive: Option<bool>,
     max_warm_desktop_views: Option<u8>,
+    max_group_members: Option<u16>,
     idle_reclaim_mins: Option<u16>,
     silent_sync_interval_mins: Option<u16>,
     enable_protocol_transport: Option<bool>,
@@ -3089,6 +3090,9 @@ impl SessionManager {
       let next_max_warm = max_warm_desktop_views
         .map(normalize_max_warm_desktop_views)
         .unwrap_or_else(|| normalize_max_warm_desktop_views(previous.max_warm_desktop_views));
+      let next_max_group_members = max_group_members
+        .map(normalize_max_group_members)
+        .unwrap_or_else(|| normalize_max_group_members(previous.max_group_members));
       let next_idle_reclaim = idle_reclaim_mins
         .map(normalize_idle_reclaim_mins)
         .unwrap_or_else(|| normalize_idle_reclaim_mins(previous.idle_reclaim_mins));
@@ -3160,6 +3164,7 @@ impl SessionManager {
       locked.store.settings.muse_auto_approve = next_muse_auto_approve.clone();
       locked.store.settings.isolate_same_proxy_keep_alive = next_isolate;
       locked.store.settings.max_warm_desktop_views = next_max_warm;
+      locked.store.settings.max_group_members = next_max_group_members;
       locked.store.settings.idle_reclaim_mins = next_idle_reclaim;
       locked.store.settings.silent_sync_interval_mins = next_interval;
       locked.store.settings.enable_protocol_transport = next_protocol;

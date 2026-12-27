@@ -332,6 +332,7 @@ export interface AppSettings {
   museAutoApprove?: MuseAutoApproveConfig;
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
+  maxGroupMembers?: number;
   idleReclaimMins?: number;
   silentSyncIntervalMins: number;
   enableProtocolTransport?: boolean;

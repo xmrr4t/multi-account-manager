@@ -110,8 +110,9 @@ impl SessionManager {
     if members.is_empty() {
       return Err("Pilih minimal 1 anggota yang tersedia".to_string());
     }
-    if members.len() > MAX_GROUP_MEMBERS {
-      return Err(format!("Satu grup mendukung maksimal {} anggota", MAX_GROUP_MEMBERS));
+    let max_members = normalize_max_group_members(locked.store.settings.max_group_members) as usize;
+    if max_members > 0 && members.len() > max_members {
+      return Err(format!("Satu grup mendukung maksimal {} anggota", max_members));
     }
     Ok(members)
   }

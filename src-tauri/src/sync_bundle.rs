@@ -61,6 +61,8 @@ pub struct SyncAppPreferences {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_warm_desktop_views: Option<u8>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub max_group_members: Option<u16>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub idle_reclaim_mins: Option<u16>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub silent_sync_interval_mins: Option<u16>,

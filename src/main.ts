@@ -629,6 +629,7 @@ type ModalMode =
       museAutoApproveExtraDanger: string;
       isolateSameProxyKeepAlive: boolean;
       maxWarmDesktopViews: number;
+      maxGroupMembers: number;
       idleReclaimMins: number;
       silentSyncIntervalMins: number;
       enableProtocolTransport: boolean;
@@ -8136,19 +8137,36 @@ function supportsAccountProxy(platform: ManagerSnapshot["platform"]): boolean {
   );
 }
 
+function resolveMaxGroupMembers(state: ManagerSnapshot | null | undefined): number {
+  const raw = state?.settings.maxGroupMembers;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    if (rounded <= 0) return 0;
+    return Math.max(2, Math.min(500, rounded));
+  }
+  return 30;
+}
+
 function formatGroupPickerHint(
   eligibleCount: number,
   ineligibleCount: number,
   selectedCount: number,
-  hasPickerContent: boolean
+  hasPickerContent: boolean,
+  maxMembers: number
 ): string {
   if (eligibleCount === 0 && !hasPickerContent) {
     return t("No members are available. Sign into a web account or add an API or CLI agent.");
   }
-  if (ineligibleCount > 0) {
-    return t("Skipped {0} signed-out or expired accounts ({1}/30 selected).", ineligibleCount, selectedCount);
+  if (maxMembers === 0) {
+    if (ineligibleCount > 0) {
+      return t("Skipped {0} signed-out or expired accounts ({1} selected).", ineligibleCount, selectedCount);
+    }
+    return t("Combine web accounts with API and CLI agents ({0} selected).", selectedCount);
   }
-  return t("Combine web accounts with API and CLI agents ({0}/30 selected).", selectedCount);
+  if (ineligibleCount > 0) {
+    return t("Skipped {0} signed-out or expired accounts ({1}/{2} selected).", ineligibleCount, selectedCount, maxMembers);
+  }
+  return t("Combine web accounts with API and CLI agents ({0}/{1} selected).", selectedCount, maxMembers);
 }
 
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
@@ -8901,6 +8919,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: t("16 (High)"), val: 16 },
       { label: t("24 (Max)"), val: 24 },
     ];
+    const maxGroupMembersPresets = [
+      { label: t("Unlimited"), val: 0 },
+      { label: t("30 (Default)"), val: 30 },
+      { label: "50", val: 50 },
+      { label: "100", val: 100 },
+      { label: "200", val: 200 },
+      { label: "500", val: 500 },
+    ];
     const idleReclaimPresets = [
       { label: t("Never"), val: 0 },
       { label: t("15 min"), val: 15 },
@@ -9098,6 +9124,21 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-ai-note-access-checkbox" class="setting-checkbox" type="checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("When enabled, direct & group members can auto-create/append/read notes; overwriting or deleting a note requires confirmation.")}</div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-max-group-members-input">${tHtml("Max group chat members")}</label>
+        </div>
+        <input id="modal-max-group-members-input" class="modal-input" type="number" min="0" max="500" step="1" value="${escapeHtml(String(modal.maxGroupMembers))}" ${saving ? "disabled" : ""} />
+        <div class="preset-chips">
+          ${maxGroupMembersPresets
+            .map(
+              (p) =>
+                `<button class="preset-chip" data-max-group-members-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="modal-hint">${tHtml("Maximum members allowed per group chat (0 = unlimited, or 2–500). Default is 30; Direct Protocol members run concurrently, while WebView turns run up to 6 at a time.")}</div>
+      </div>
       ${!isMobile ? `
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("Keep only one account active per proxy to reduce rate limits")}</span>
@@ -9983,12 +10024,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
+    const maxGroupMembers = resolveMaxGroupMembers(state);
     const pickerContent = `${providerGroupsHtml}${externalGroupHtml}`;
     const hintText = formatGroupPickerHint(
       eligibleCount,
       ineligibleCount,
       gModal.selectedMembers.length,
-      Boolean(pickerContent)
+      Boolean(pickerContent),
+      maxGroupMembers
     );
 
     const allSelectableSelected =
@@ -9996,7 +10039,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       (allSelectableMembers.every((cand) =>
         gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)
       ) ||
-        gModal.selectedMembers.length >= 30);
+        (maxGroupMembers > 0 && gModal.selectedMembers.length >= maxGroupMembers));
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
@@ -20386,6 +20429,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       museAutoApproveExtraDanger: museAutoCfg?.extraDangerKeywords ?? "",
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
+      maxGroupMembers: resolveMaxGroupMembers(state),
       idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
       enableProtocolTransport: state.settings.enableProtocolTransport ?? true,
@@ -24846,6 +24890,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#modal-max-group-members-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      modal.maxGroupMembers = Number.isFinite(parsed)
+        ? parsed <= 0
+          ? 0
+          : Math.min(500, Math.max(2, parsed))
+        : 30;
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-max-group-members-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const parsed = Number.parseInt(btn.dataset.maxGroupMembersPreset ?? "30", 10);
+      modal.maxGroupMembers = Number.isFinite(parsed)
+        ? parsed <= 0
+          ? 0
+          : Math.min(500, Math.max(2, parsed))
+        : 30;
+      const input = document.querySelector<HTMLInputElement>("#modal-max-group-members-input");
+      if (input) input.value = String(modal.maxGroupMembers);
+    });
+  });
+
   document.querySelector<HTMLInputElement>("#modal-max-warm-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "settings") {
       const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
@@ -25081,19 +25150,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-member-select-all-btn")?.addEventListener("click", () => {
     if (modal.kind !== "group" || modal.saving) return;
     const gModal = modal;
+    const maxMembers = resolveMaxGroupMembers(state);
     const candidates = collectGroupSelectableMembers();
     let capped = false;
     for (const cand of candidates) {
       if (gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)) {
         continue;
       }
-      if (gModal.selectedMembers.length >= 30) {
+      if (maxMembers > 0 && gModal.selectedMembers.length >= maxMembers) {
         capped = true;
         break;
       }
       gModal.selectedMembers.push(cand);
     }
-    gModal.error = capped ? t("A group can contain up to 30 members") : undefined;
+    gModal.error = capped ? t("A group can contain up to {0} members", maxMembers) : undefined;
     rerenderPreservingScroll();
   });
 
@@ -25108,6 +25178,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       if (modal.kind !== "group" || modal.saving) return;
       const gModal = modal;
+      const maxMembers = resolveMaxGroupMembers(state);
       const sectionId = btn.dataset.groupSectionToggle;
       if (!sectionId) return;
       const sectionMembers = collectGroupSelectableMembers(sectionId);
@@ -25125,13 +25196,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           if (gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)) {
             continue;
           }
-          if (gModal.selectedMembers.length >= 30) {
+          if (maxMembers > 0 && gModal.selectedMembers.length >= maxMembers) {
             capped = true;
             break;
           }
           gModal.selectedMembers.push(cand);
         }
-        gModal.error = capped ? t("A group can contain up to 30 members") : undefined;
+        gModal.error = capped ? t("A group can contain up to {0} members", maxMembers) : undefined;
       }
       rerenderPreservingScroll();
     });
@@ -25140,6 +25211,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-toggle-group-member]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "group" || modal.saving) return;
+      const maxMembers = resolveMaxGroupMembers(state);
       const pid = btn.dataset.memberProvider;
       const uuid = btn.dataset.memberUuid;
       if (!pid || !uuid) return;
@@ -25151,8 +25223,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         modal.selectedMembers.splice(idx, 1);
         nowChecked = false;
       } else {
-        if (modal.selectedMembers.length >= 30) {
-          modal.error = t("A group can contain up to 30 members");
+        if (maxMembers > 0 && modal.selectedMembers.length >= maxMembers) {
+          modal.error = t("A group can contain up to {0} members", maxMembers);
           rerenderPreservingScroll();
           return;
         }
@@ -25179,7 +25251,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           eligibleCount,
           ineligibleCount,
           modal.selectedMembers.length,
-          true
+          true,
+          maxMembers
         );
       }
       const confirmBtn = document.querySelector<HTMLButtonElement>("#modal-confirm-btn");
@@ -25196,7 +25269,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const allCands = collectGroupSelectableMembers();
         selectAllBtn.disabled =
           allCands.length === 0 ||
-          gModal.selectedMembers.length >= 30 ||
+          (maxMembers > 0 && gModal.selectedMembers.length >= maxMembers) ||
           allCands.every((cand) =>
             gModal.selectedMembers.some((m) => m.providerId === cand.providerId && m.uuid === cand.uuid)
           );
@@ -26970,6 +27043,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           },
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
+          maxGroupMembers: currentModal.maxGroupMembers,
           idleReclaimMins: currentModal.idleReclaimMins,
           silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
           enableProtocolTransport: currentModal.enableProtocolTransport,

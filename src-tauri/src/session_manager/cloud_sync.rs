@@ -199,6 +199,7 @@ impl SessionManager {
             muse_auto_approve: Some(s.muse_auto_approve.clone()),
             isolate_same_proxy_keep_alive: Some(s.isolate_same_proxy_keep_alive),
             max_warm_desktop_views: Some(s.max_warm_desktop_views),
+            max_group_members: Some(s.max_group_members),
             idle_reclaim_mins: Some(s.idle_reclaim_mins),
             silent_sync_interval_mins: Some(s.silent_sync_interval_mins),
             enable_protocol_transport: Some(s.enable_protocol_transport),
@@ -1248,6 +1249,9 @@ impl SessionManager {
             }
             if let Some(v) = prefs.max_warm_desktop_views {
               s.max_warm_desktop_views = normalize_max_warm_desktop_views(v);
+            }
+            if let Some(v) = prefs.max_group_members {
+              s.max_group_members = normalize_max_group_members(v);
             }
             if let Some(v) = prefs.idle_reclaim_mins {
               s.idle_reclaim_mins = normalize_idle_reclaim_mins(v);
