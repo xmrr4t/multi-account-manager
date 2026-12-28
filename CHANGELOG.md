@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.1...v1.7.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **webview:** restore tick binding for non-Windows builds ([73e7ab8](https://github.com/xmrr4t/multi-account-manager/commit/73e7ab86b24ff9a22b4e5874553e1dc2f36b5df5))
+
 ## [1.7.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.0...v1.7.1) (2026-12-28)
 
 
