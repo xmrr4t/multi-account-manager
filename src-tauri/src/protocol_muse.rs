@@ -2078,6 +2078,9 @@ fn is_muse_terminal_approval_status(status: &str) -> bool {
   matches!(
     status.trim().to_ascii_lowercase().as_str(),
     "approved"
+      | "allowed"
+      | "granted"
+      | "accepted"
       | "auto_allowed"
       | "auto_allow"
       | "denied"
@@ -2088,6 +2091,10 @@ fn is_muse_terminal_approval_status(status: &str) -> bool {
       | "cancelled"
       | "canceled"
       | "completed"
+      | "succeeded"
+      | "success"
+      | "passed"
+      | "ok"
       | "expired"
       | "dismissed"
       | "closed"
@@ -5930,6 +5937,13 @@ fn muse_state_has_output(state: &MuseStreamState) -> bool {
     || !state.captured_candidates.is_empty()
 }
 
+fn muse_agent_is_actively_working(state: &MuseStreamState) -> bool {
+  state.active_subagent_count > 0
+    || is_muse_waiting_activity(&state.last_activity_code)
+    || (is_muse_active_activity(&state.last_activity_code)
+      && !is_muse_approval_activity(&state.last_activity_code))
+}
+
 fn is_muse_candidate_uploaded(cand: &MuseMediaCandidate) -> bool {
   matches!(&cand.source, MuseMediaSource::DaemonPath(p) if is_muse_user_uploaded_path(p))
 }
@@ -6331,6 +6345,7 @@ async fn process_muse_event_line(
     "delta.message_start" => {
       if !is_subagent {
         state.cur_msg_has_text = false;
+        state.saw_unmatched_approval_signal = false;
         if state.saw_message_done {
           state.active_subagent_count = 0;
           if is_muse_waiting_activity(&state.last_activity_code) {
@@ -6347,6 +6362,9 @@ async fn process_muse_event_line(
         return None;
       }
       if let Some(t) = payload.get("text").and_then(|v| v.as_str()) {
+        if !t.is_empty() {
+          state.saw_unmatched_approval_signal = false;
+        }
         if !t.is_empty() && state.saw_message_done {
           state.active_subagent_count = 0;
           if is_muse_waiting_activity(&state.last_activity_code) {
@@ -6445,6 +6463,7 @@ async fn process_muse_event_line(
             state.saw_unmatched_approval_signal = true;
           }
         } else if is_muse_active_activity(&sub_code) {
+          state.saw_unmatched_approval_signal = false;
           state.settle_deadline = None;
         }
         return None;
@@ -6455,6 +6474,9 @@ async fn process_muse_event_line(
           "[muse-stream] agent.status root act={} sub={} saw_done={}",
           code, state.active_subagent_count, state.saw_message_done
         );
+      }
+      if is_muse_active_activity(&code) && !is_muse_approval_activity(&code) {
+        state.saw_unmatched_approval_signal = false;
       }
       if is_muse_approval_activity(&code)
         || matches!(code.as_str(), "waiting_for_user" | "waiting_input")
@@ -6951,12 +6973,20 @@ async fn process_muse_event_line(
       let is_terminal_approval_ev = [
         "resolved",
         "approved",
+        "allowed",
+        "granted",
+        "accepted",
         "denied",
+        "rejected",
         "auto_allow",
         "dismissed",
         "expired",
         "cancelled",
+        "canceled",
         "completed",
+        "succeeded",
+        "success",
+        "passed",
       ]
       .iter()
       .any(|kw| ev_low.contains(kw));
@@ -6967,18 +6997,33 @@ async fn process_muse_event_line(
         .unwrap_or_default();
       let payload_is_terminal = !payload_status.is_empty()
         && is_muse_terminal_approval_status(&payload_status);
-      if !is_terminal_approval_ev
+      if is_terminal_approval_ev || payload_is_terminal {
+        state.saw_unmatched_approval_signal = false;
+      }
+      let ev_is_approval_signal = !is_user_ev
+        && !is_terminal_approval_ev
         && !payload_is_terminal
+        && !is_muse_terminal_tool_event(&ev_low)
         && (ev_low.contains("permission")
           || ev_low.contains("approval")
-          || ev_low.contains("confirm")
           || ev_low.contains("consent")
           || ev_low.contains("authorize")
-          || ev_low.contains("egress")
           || ev_low.contains("requires_action")
+          || (ev_low.contains("egress") && !ev_low.starts_with("tool."))
+          || (ev_low.contains("confirm") && (payload_hint.is_some() || embedded_ap.is_some()))
           || payload_hint.is_some()
-          || embedded_ap.is_some())
+          || embedded_ap.is_some());
+      if !ev_is_approval_signal
+        && !is_user_ev
+        && (ev_low.starts_with("tool.")
+          || ev_low.contains("tool_call")
+          || ev_low.contains("tool_use")
+          || ev_low.starts_with("subagent.")
+          || ev_low.starts_with("delta."))
       {
+        state.saw_unmatched_approval_signal = false;
+      }
+      if ev_is_approval_signal {
         if let Some(approval) = fetch_matching_pending_approval_with_retry(
           conn,
           ignored_approval_ids,
@@ -7477,17 +7522,16 @@ async fn stream_muse_reply_core_ext(
             false
           }
         };
+        let agent_is_working = muse_agent_is_actively_working(&state);
         if awaiting_expected && !expected_fallback_ready {
           idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(45)).min(hard_deadline);
-        } else if quiet_elapsed < Duration::from_secs(180)
-          && (is_muse_waiting_activity(&state.last_activity_code) || state.active_subagent_count > 0)
-        {
+        } else if quiet_elapsed < Duration::from_secs(180) && agent_is_working {
           idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(75)).min(hard_deadline);
         }
         if state.saw_unmatched_approval_signal
           && !muse_state_has_output(&state)
-          && no_active_wait
-          && quiet_elapsed >= Duration::from_secs(12)
+          && !agent_is_working
+          && quiet_elapsed >= Duration::from_secs(25)
         {
           if let Some(approval) = fetch_matching_pending_approval_with_retry(
             conn,
@@ -7514,6 +7558,20 @@ async fn stream_muse_reply_core_ext(
               return (res, state.captured_candidates);
             }
             continue;
+          }
+          if try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await
+            && muse_state_has_output(&state)
+          {
+            finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
+            return (
+              ProtocolOutcome::Ok(ProtocolReply {
+                text: state.reply_text,
+                media: state.media,
+                thread_url: None,
+                remote_message_id: state.last_assistant_message_id,
+              }),
+              state.captured_candidates,
+            );
           }
           break;
         }
@@ -11048,5 +11106,51 @@ mod tests {
       resolve_muse_widget_placeholders("Halo\n\n[[hatch_widget:wid", &empty_map, &[], true),
       "Halo"
     );
+
+    // Thinking / active non-approval activities must never be treated as idle for unmatched approval exit
+    let mut thinking_state = MuseStreamState {
+      reply_text: String::new(),
+      media: Vec::new(),
+      seen_media_keys: HashSet::new(),
+      captured_candidates: Vec::new(),
+      widgets: HashMap::new(),
+      widget_order: Vec::new(),
+      studio_no_thumb: false,
+      expected_media_kind: None,
+      sent_node_id: "n3".to_string(),
+      session_id: None,
+      origin_id: None,
+      execution_id: None,
+      ignored_execution_ids: HashSet::new(),
+      seen_message_ids: HashSet::new(),
+      root_agent_id: None,
+      active_subagent_count: 0,
+      appended_msg_ids: HashSet::new(),
+      last_assistant_message_id: None,
+      last_emit_at: Instant::now(),
+      last_emit_len: 0,
+      last_text_at: Instant::now(),
+      cur_msg_has_text: false,
+      need_paragraph_sep: false,
+      saw_message_done: false,
+      last_activity_code: "thinking".to_string(),
+      chat_stream_ended: false,
+      last_meaningful_event_at: Instant::now(),
+      settle_deadline: None,
+      root_completed_bubbles: 0,
+      last_status_sig: None,
+      had_progress_event: true,
+      baseline_other_approval_ids: HashSet::new(),
+      baseline_history_seq: None,
+      saw_unmatched_approval_signal: true,
+      post_deny_resume: false,
+    };
+    assert!(muse_agent_is_actively_working(&thinking_state));
+    thinking_state.last_activity_code = "waiting_approval".to_string();
+    assert!(!muse_agent_is_actively_working(&thinking_state));
+    thinking_state.last_activity_code = "idle".to_string();
+    assert!(!muse_agent_is_actively_working(&thinking_state));
+    assert!(is_muse_terminal_approval_status("allowed"));
+    assert!(is_muse_terminal_approval_status("granted"));
   }
 }

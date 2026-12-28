@@ -128,6 +128,7 @@ import type {
   CloudSyncProvider,
   CloudSyncPushResult,
   CloudSyncTestResult,
+  MuseApprovalSweepStatus,
   CloudAccountDevicesResponse,
   LanSyncShareInfo,
   ManagerSnapshot,
@@ -628,6 +629,9 @@ type ModalMode =
       museAutoApproveAllowAll: boolean;
       museAutoApproveCooldownMs: number;
       museAutoApproveExtraDanger: string;
+      museAutoApprovePollConcurrency: number;
+      museAutoApproveSweepConcurrency: number;
+      museAutoApproveSweepIntervalMins: number;
       isolateSameProxyKeepAlive: boolean;
       maxWarmDesktopViews: number;
       maxGroupMembers: number;
@@ -767,13 +771,25 @@ type ModalMode =
       titleDraft: string;
       contentDraft: string;
       searchQuery?: string;
-      insertTarget?: {
-        mode: "direct" | "web";
-        providerId: ProviderId;
-        uuid: string;
-        selectionStart?: number;
-        selectionEnd?: number;
-      } | null;
+      titleKind?: "templates" | "shortcuts";
+      insertTarget?:
+        | {
+            mode: "direct" | "web";
+            providerId: ProviderId;
+            uuid: string;
+            selectionStart?: number;
+            selectionEnd?: number;
+          }
+        | {
+            mode: "group";
+            groupId: string;
+            selectionStart?: number;
+            selectionEnd?: number;
+          }
+        | {
+            mode: "clipboard";
+          }
+        | null;
       saving?: boolean;
       error?: string;
     }
@@ -1910,6 +1926,7 @@ let groupRoundExpanded = false;
 let desktopGroupRoundExpanded = true;
 const cueDirectDrafts: Record<string, string> = {};
 const directInputSelections: Record<string, { start: number; end: number }> = {};
+const groupInputSelections: Record<string, { start: number; end: number }> = {};
 const directAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 
 function buildAutoTemplateShortcut(
@@ -3853,6 +3870,84 @@ let pointerDownSafetyTimer: number | null = null;
 let pendingRenderAfterPointerUp = false;
 let pendingPointerFlushTimer: number | null = null;
 let activeNavSwitchCmd: "switch_account" | "select_group_chat" | "select_provider" | null = null;
+let museApprovalSweepStatus: MuseApprovalSweepStatus | null = null;
+let museApprovalSweepError: string | null = null;
+
+function clampMuseConcurrency(raw: unknown, fallback = 10): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(30, n));
+}
+
+function clampMuseSweepIntervalMins(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.max(0, Math.min(1440, n));
+}
+
+function renderMuseApprovalSweepProgressHtml(st: MuseApprovalSweepStatus | null): string {
+  const errHtml = museApprovalSweepError
+    ? `<div class="muse-sweep-error">${escapeHtml(museApprovalSweepError)}</div>`
+    : "";
+  if (!st || (!st.running && st.startedAtMs === 0)) {
+    return errHtml;
+  }
+  const pct = st.total > 0 ? Math.min(100, Math.round((st.checked / st.total) * 100)) : st.running ? 0 : 100;
+  const triggerLabel = st.trigger === "scheduled" ? t("Scheduled") : t("Manual");
+  const badgeText = st.running
+    ? t("Scanning…")
+    : st.cancelled
+      ? t("Stopped")
+      : t("Completed");
+  const badgeCls = st.running ? "is-running" : st.cancelled ? "is-warn" : "is-done";
+  const detailItems: string[] = [
+    t("Approved: {0} ({1} accounts)", st.approved, st.accountsWithApprovals),
+  ];
+  if (st.skippedLiveWebview > 0) {
+    detailItems.push(t("Skipped (active WebView): {0}", st.skippedLiveWebview));
+  }
+  if (st.skippedNoCookie > 0) {
+    detailItems.push(t("No cookie: {0}", st.skippedNoCookie));
+  }
+  if (st.failed > 0) {
+    detailItems.push(t("Failed: {0}", st.failed));
+  }
+  return `
+    ${errHtml}
+    <div class="muse-sweep-progress-box">
+      <div class="muse-sweep-progress-head">
+        <span class="muse-sweep-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+        <span class="muse-sweep-meta">${escapeHtml(triggerLabel)} · ×${escapeHtml(String(st.concurrency || 10))}</span>
+        <span class="muse-sweep-count">${st.total > 0 ? escapeHtml(t("{0} / {1} accounts checked", st.checked, st.total)) : escapeHtml(t("No eligible idle Muse accounts found to scan."))}</span>
+      </div>
+      ${
+        st.total > 0
+          ? `<progress class="muse-sweep-bar" value="${st.checked}" max="${st.total}" aria-label="${tHtml("Muse approval sweep progress")}"></progress>`
+          : ""
+      }
+      <div class="muse-sweep-stats">
+        <span>${st.total > 0 ? `${pct}% · ` : ""}${escapeHtml(detailItems.join(" · "))}</span>
+      </div>
+    </div>
+  `;
+}
+
+function patchMuseApprovalSweepSlotInDom(): void {
+  const slot = document.querySelector<HTMLElement>("#muse-sweep-live-slot");
+  if (!slot) return;
+  slot.innerHTML = renderMuseApprovalSweepProgressHtml(museApprovalSweepStatus);
+  const running = Boolean(museApprovalSweepStatus?.running);
+  const startBtn = document.querySelector<HTMLButtonElement>("#modal-muse-sweep-start-btn");
+  const stopBtn = document.querySelector<HTMLButtonElement>("#modal-muse-sweep-stop-btn");
+  if (startBtn) {
+    startBtn.disabled = running || (modal.kind === "settings" && Boolean(modal.saving));
+    startBtn.textContent = running ? t("Scanning…") : t("Scan & Auto-Approve All Muse");
+  }
+  if (stopBtn) {
+    stopBtn.hidden = !running;
+    stopBtn.disabled = !running;
+  }
+}
 
 function flushDeferredPointerRender(): void {
   pendingPointerFlushTimer = null;
@@ -5312,7 +5407,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Direct") : t(" · Web")}</span>
+              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Native") : t(" · Web")}</span>
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
@@ -5544,7 +5639,7 @@ function renderDesktopContactsTab(
                             const subParts = [
                               statusSub,
                               poolRouteText,
-                              usesNativeDirectStage(acc) ? t("⚡ Direct") : t("Web"),
+                              usesNativeDirectStage(acc) ? t("⚡ Native") : t("Web"),
                             ].filter(Boolean);
                             return `
                               <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${canReorderAccs ? `draggable="true"` : ""}>
@@ -5882,9 +5977,9 @@ function renderMuseWebviewStatusStrip(state: ManagerSnapshot): string {
     }
   }
   const offlineCount = museAccounts.length - aliveCount;
-  const maxWarm = Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10));
+  const maxWarm = Math.max(0, Math.min(24, state.settings.maxWarmDesktopViews ?? 10));
   const summaryTip = t(
-    "Muse WebView status: {0} alive in memory, {1} offline ({2} total · max keep-alive {3})",
+    "Muse WebView status: {0} alive in memory, {1} offline ({2} total · max background {3})",
     String(aliveCount),
     String(offlineCount),
     String(museAccounts.length),
@@ -6220,7 +6315,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
-          <div class="wx-drawer-kv"><span>${tHtml("Mode")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" ? t("⚡ Direct protocol") : lightweight ? t("⚡ Lightweight chat") : t("Isolated web mode")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("Mode")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" ? t("⚡ Native protocol") : lightweight ? t("⚡ Native protocol") : t("Isolated web mode")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("Account status")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
@@ -6372,7 +6467,7 @@ function renderDesktopStageArea(
     const modeHtml = supportsLightweight
       ? `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("Switch chat mode")}">
-          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("Switch to lightweight chat")}" type="button">${tHtml("⚡ Direct")}</button>
+          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("Switch to native protocol chat (uses account proxy)")}" type="button">${tHtml("⚡ Native")}</button>
           <span class="wx-mode-opt active">${tHtml("Web")}</span>
         </div>
       `
@@ -8978,6 +9073,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: t("Manual only"), val: 0 },
     ];
     const maxWarmPresets = [
+      { label: t("0 (Off)"), val: 0 },
       { label: t("4 (Low RAM)"), val: 4 },
       { label: t("10 (Balanced)"), val: 10 },
       { label: t("16 (High)"), val: 16 },
@@ -9172,6 +9268,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: "4000ms", val: 4000 },
       { label: "6000ms", val: 6000 },
     ];
+    const museConcurrencyPresets = [
+      { label: "6", val: 6 },
+      { label: "10", val: 10 },
+      { label: "16", val: 16 },
+      { label: "24", val: 24 },
+    ];
+    const museSweepIntervalPresets = [
+      { label: t("Off"), val: 0 },
+      { label: t("5 min"), val: 5 },
+      { label: t("10 min"), val: 10 },
+      { label: t("15 min"), val: 15 },
+      { label: t("30 min"), val: 30 },
+      { label: t("60 min"), val: 60 },
+    ];
     const automationSubTab: AutomationSubTab = modal.automationSubTab === "muse" ? "muse" : "all";
     const automationAllHtml = `
       <label class="setting-row" for="modal-auto-approve-checkbox">
@@ -9211,9 +9321,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="modal-hint">${tHtml("For accounts on the same platform that share a connection, keep only the current window. Switching releases the old window. Turn this off to keep all background sessions warm.")}</div>
       <div class="setting-field">
         <div class="setting-field-head">
-          <label class="modal-desc" for="modal-max-warm-input">${tHtml("Max keep-alive WebViews")}</label>
+          <label class="modal-desc" for="modal-max-warm-input">${tHtml("Max background WebViews")}</label>
         </div>
-        <input id="modal-max-warm-input" class="modal-input" type="number" min="2" max="24" step="1" value="${escapeHtml(String(modal.maxWarmDesktopViews))}" ${saving ? "disabled" : ""} />
+        <input id="modal-max-warm-input" class="modal-input" type="number" min="0" max="24" step="1" value="${escapeHtml(String(modal.maxWarmDesktopViews))}" ${saving ? "disabled" : ""} />
         <div class="preset-chips">
           ${maxWarmPresets
             .map(
@@ -9222,7 +9332,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             )
             .join("")}
         </div>
-        <div class="modal-hint">${tHtml("Concurrent background WebViews (2–24). Raise to 16–24 if switching across many web accounts; uses more RAM.")}</div>
+        <div class="modal-hint">${tHtml("Concurrent background WebViews (0–24). Set to 0 to disable background keep-alive and prewarming (only keeps the currently viewed WebView open, closing it once you switch away). Raise to 16–24 if switching across many web accounts.")}</div>
       </div>
       <div class="setting-field">
         <div class="setting-field-head">
@@ -9313,6 +9423,62 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         <input id="modal-muse-extra-danger-input" class="modal-input" maxlength="1000" placeholder="${tHtml("e.g. drop table, production, format")}" value="${escapeHtml(modal.museAutoApproveExtraDanger)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
         <div class="modal-hint">${tHtml("Checked on both web dialogs and native protocol approvals; always takes priority even when “Auto-allow all tool & connection permissions” is enabled.")}</div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-muse-poll-concurrency-input">${tHtml("Background Poller Concurrency (accounts)")}</label>
+        </div>
+        <input id="modal-muse-poll-concurrency-input" class="modal-input" type="number" min="1" max="30" step="1" value="${escapeHtml(String(modal.museAutoApprovePollConcurrency))}" ${saving ? "disabled" : ""} />
+        <div class="preset-chips">
+          ${museConcurrencyPresets
+            .map(
+              (p) =>
+                `<button class="preset-chip" data-muse-poll-concurrency-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="modal-hint">${tHtml("Number of active or recent Muse accounts checked in parallel by the background auto-approve poller (1–30, default 10).")}</div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-muse-sweep-concurrency-input">${tHtml("Full-Fleet Sweep Concurrency (accounts)")}</label>
+        </div>
+        <input id="modal-muse-sweep-concurrency-input" class="modal-input" type="number" min="1" max="30" step="1" value="${escapeHtml(String(modal.museAutoApproveSweepConcurrency))}" ${saving ? "disabled" : ""} />
+        <div class="preset-chips">
+          ${museConcurrencyPresets
+            .map(
+              (p) =>
+                `<button class="preset-chip" data-muse-sweep-concurrency-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="modal-hint">${tHtml("Number of Muse accounts scanned in parallel during manual or scheduled full-fleet sweeps (1–30, default 10). Safe sweet spot for 1,000+ accounts: 10–16.")}</div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-muse-sweep-interval-input">${tHtml("Scheduled Auto-Sweep Interval (minutes)")}</label>
+        </div>
+        <input id="modal-muse-sweep-interval-input" class="modal-input" type="number" min="0" max="1440" step="1" value="${escapeHtml(String(modal.museAutoApproveSweepIntervalMins))}" ${saving ? "disabled" : ""} />
+        <div class="preset-chips">
+          ${museSweepIntervalPresets
+            .map(
+              (p) =>
+                `<button class="preset-chip" data-muse-sweep-interval-preset="${p.val}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="modal-hint">${tHtml("Automatically scans all signed-in idle Muse accounts for pending approvals on this interval while respecting safety blocklists and skipping active Desktop WebViews. Set to 0 to disable.")}</div>
+      </div>
+      <div class="setting-field muse-sweep-panel">
+        <div class="setting-field-head">
+          <span class="modal-desc">${tHtml("On-Demand Full-Fleet Scan")}</span>
+        </div>
+        <div class="muse-sweep-actions">
+          <button id="modal-muse-sweep-start-btn" class="btn primary" type="button" ${saving || museApprovalSweepStatus?.running ? "disabled" : ""}>${museApprovalSweepStatus?.running ? tHtml("Scanning…") : tHtml("Scan & Auto-Approve All Muse")}</button>
+          <button id="modal-muse-sweep-stop-btn" class="btn danger-outline" type="button" ${museApprovalSweepStatus?.running ? "" : "hidden disabled"}>${tHtml("Stop Scan")}</button>
+        </div>
+        <div class="modal-hint">${tHtml("Scans all signed-in Muse accounts (including 1,000+ idle accounts not in an active chat) for pending Waiting Approval prompts. Uses the strategy, blocklist, and sweep concurrency above, and skips active Desktop WebViews.")}</div>
+        <div id="muse-sweep-live-slot" aria-live="polite">${renderMuseApprovalSweepProgressHtml(museApprovalSweepStatus)}</div>
       </div>
     `;
     const automationTabHtml = `
@@ -11600,7 +11766,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   if (modal.kind === "prompt-templates") {
     const tModal = modal;
     const saving = Boolean(tModal.saving);
-    const hasInsertTarget = Boolean(tModal.insertTarget);
+    const isTemplatesTitle =
+      tModal.titleKind === "templates" ||
+      (!tModal.titleKind && Boolean(tModal.insertTarget && tModal.insertTarget.mode === "web"));
     const templates: PromptTemplate[] = state.promptTemplates ?? [];
     const searchQ = (tModal.searchQuery ?? "").trim().toLowerCase();
     const filteredTemplates = searchQ
@@ -11614,11 +11782,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
-          <div class="modal-title">${hasInsertTarget ? tHtml("Message templates") : tHtml("Prompt shortcuts")}</div>
+          <div class="modal-title">${isTemplatesTitle ? tHtml("Message templates") : tHtml("Prompt shortcuts")}</div>
           <div class="modal-desc">${
-            hasInsertTarget
-              ? tHtml("Click Paste to insert template text at the active cursor position, or add multiple templates below.")
-              : `${tHtml("In a direct or group chat, type")} <code>/</code> ${tHtml("to find a prompt by its shortcut and insert it.")}`
+            isTemplatesTitle
+              ? tHtml("Click a template or Paste to insert text at the active cursor position, or add multiple templates below.")
+              : `${tHtml("Click a prompt or Paste to insert it, or type")} <code>/</code> ${tHtml("in chat to find a prompt by its shortcut.")}`
           }</div>
           ${
             templates.length > 0 || searchQ
@@ -11633,19 +11801,21 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     .map(
                       (tpl) => `
                     <div class="tpl-item ${tModal.editingId === tpl.id ? "is-editing" : ""}">
-                      <div class="tpl-item-main">
-                        <div class="tpl-item-head">
+                      <button
+                        class="tpl-item-main tpl-item-paste-area"
+                        data-insert-tpl-id="${escapeHtml(tpl.id)}"
+                        type="button"
+                        title="${tHtml("Click to paste")}"
+                        ${saving ? "disabled" : ""}
+                      >
+                        <span class="tpl-item-head">
                           <span class="tpl-title">${escapeHtml(tpl.title)}</span>
                           <code class="tpl-shortcut">/${escapeHtml(tpl.shortcut)}</code>
-                        </div>
-                        <div class="tpl-preview">${escapeHtml(tpl.content)}</div>
-                      </div>
+                        </span>
+                        <span class="tpl-preview">${escapeHtml(tpl.content)}</span>
+                      </button>
                       <div class="tpl-item-ops">
-                        ${
-                          hasInsertTarget
-                            ? `<button class="mini-btn primary-text tpl-paste-btn" data-insert-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Paste")}</button>`
-                            : ""
-                        }
+                        <button class="mini-btn primary-text tpl-paste-btn" data-insert-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Paste")}</button>
                         <button class="mini-btn" data-edit-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Edit")}</button>
                         <button class="mini-btn danger" data-delete-tpl-id="${escapeHtml(tpl.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Delete")}</button>
                       </div>
@@ -12816,7 +12986,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Direct") : t(" · Web")}</span>
+              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Native") : t(" · Web")}</span>
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
@@ -14317,7 +14487,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
         <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
         <div class="group-input-row">
           <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
-          <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Manage or insert a prompt (type / to open)")}">${ICON_TEMPLATE}</button>
+          <button id="direct-template-btn" class="btn direct-attach-btn" data-provider-id="${escapeHtml(cfg.providerId)}" data-account-uuid="${escapeHtml(cfg.uuid)}" type="button" title="${tHtml("Manage or insert a prompt (type / to open)")}">${ICON_TEMPLATE}</button>
           <button id="direct-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Insert from notebook")}">${ICON_NOTEBOOK_SM}</button>
           <div class="composer-input-box">
             ${attachTrayHtml}
@@ -14540,10 +14710,10 @@ function renderNativeDirectStageCard(
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
     const rawModeSegHtml = !canSwitchWebView
-      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} direct connection", isCue ? "Cue" : isDot ? "Dot" : t("Xiaodou"))}">${tHtml("⚡ Direct")}</span>`
+      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} native protocol (uses account proxy)", isCue ? "Cue" : isDot ? "Dot" : t("Xiaodou"))}">${tHtml("⚡ Native")}</span>`
       : `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("Switch chat mode")}">
-          <span class="wx-mode-opt active">${tHtml("⚡ Direct")}</span>
+          <span class="wx-mode-opt active" title="${tHtml("Native protocol chat without WebView (uses account proxy)")}">${tHtml("⚡ Native")}</span>
           <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("Switch to isolated web mode")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("Web")}</button>
         </div>
       `;
@@ -16869,6 +17039,11 @@ function render(): void {
     "modal-max-warm-input",
     "modal-idle-reclaim-input",
     "modal-sync-interval-input",
+    "modal-muse-cooldown-input",
+    "modal-muse-extra-danger-input",
+    "modal-muse-poll-concurrency-input",
+    "modal-muse-sweep-concurrency-input",
+    "modal-muse-sweep-interval-input",
     "modal-bridge-port-input",
     "modal-bridge-steps-input",
     "modal-im-name-input",
@@ -20648,18 +20823,32 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     );
 
+    const saveGroupSelection = () => {
+      const len = groupInputEl.value.length;
+      groupInputSelections[activeGid] = {
+        start: groupInputEl.selectionStart ?? len,
+        end: groupInputEl.selectionEnd ?? len,
+      };
+    };
+
     autoResizeComposerTextarea(groupInputEl);
     groupInputEl.addEventListener("input", () => {
       groupDrafts[activeGid] = groupInputEl.value;
+      saveGroupSelection();
       autoResizeComposerTextarea(groupInputEl);
       syncInlineMentionAutoExclusion();
       updateComposerHint();
       syncMentionMenu();
     });
+    groupInputEl.addEventListener("keyup", saveGroupSelection);
+    groupInputEl.addEventListener("mouseup", saveGroupSelection);
+    groupInputEl.addEventListener("select", saveGroupSelection);
     groupInputEl.addEventListener("click", () => {
+      saveGroupSelection();
       syncMentionMenu();
     });
     groupInputEl.addEventListener("blur", () => {
+      saveGroupSelection();
       window.setTimeout(hideMentionMenu, 120);
     });
     const handleGroupPaste = (ev: ClipboardEvent) => {
@@ -20778,8 +20967,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         Math.min(30000, Math.round(Number(museAutoCfg?.cooldownMs ?? 4000) || 4000))
       ),
       museAutoApproveExtraDanger: museAutoCfg?.extraDangerKeywords ?? "",
+      museAutoApprovePollConcurrency: clampMuseConcurrency(museAutoCfg?.pollConcurrency, 10),
+      museAutoApproveSweepConcurrency: clampMuseConcurrency(museAutoCfg?.sweepConcurrency, 10),
+      museAutoApproveSweepIntervalMins: clampMuseSweepIntervalMins(museAutoCfg?.sweepIntervalMins ?? 0),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
-      maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
+      maxWarmDesktopViews: Math.max(0, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
       maxGroupMembers: resolveMaxGroupMembers(state),
       idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
@@ -20814,6 +21006,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       translationMuseUuids: [...(state.settings.translationMuseUuids ?? [])],
     };
     await setModal(openingModal);
+    invoke<MuseApprovalSweepStatus>("get_muse_approval_sweep_status")
+      .then((st) => {
+        museApprovalSweepStatus = st;
+        if (modal === openingModal && modal.kind === "settings") {
+          patchMuseApprovalSweepSlotInDom();
+        }
+      })
+      .catch(() => {});
     if (!isMobilePlatform(state.platform)) {
       invoke<BrowserBridgeStatus>("get_browser_bridge_status")
         .then((st) => {
@@ -24420,7 +24620,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return;
       }
       const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
-      if (!acc || acc.lightweightChat) return;
+      if (!acc || acc.lightweightChat || (state.settings.maxWarmDesktopViews ?? 10) === 0) return;
       const isActive =
         state.activeAccount?.providerId === targetPid && state.activeAccount?.uuid === uuid;
       const isWarm = state.warmAccounts.some(
@@ -24946,6 +25146,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.museAutoApproveExtraDanger = (ev.currentTarget as HTMLInputElement).value;
     }
   });
+  document.querySelector<HTMLInputElement>("#modal-muse-poll-concurrency-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Math.round(Number((ev.currentTarget as HTMLInputElement).value));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        modal.museAutoApprovePollConcurrency = clampMuseConcurrency(parsed, 10);
+      }
+    }
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-muse-poll-concurrency-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const val = clampMuseConcurrency(btn.dataset.musePollConcurrencyPreset, 10);
+      modal.museAutoApprovePollConcurrency = val;
+      const inputEl = document.querySelector<HTMLInputElement>("#modal-muse-poll-concurrency-input");
+      if (inputEl) inputEl.value = String(val);
+    });
+  });
+  document.querySelector<HTMLInputElement>("#modal-muse-sweep-concurrency-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Math.round(Number((ev.currentTarget as HTMLInputElement).value));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        modal.museAutoApproveSweepConcurrency = clampMuseConcurrency(parsed, 10);
+      }
+    }
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-muse-sweep-concurrency-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const val = clampMuseConcurrency(btn.dataset.museSweepConcurrencyPreset, 10);
+      modal.museAutoApproveSweepConcurrency = val;
+      const inputEl = document.querySelector<HTMLInputElement>("#modal-muse-sweep-concurrency-input");
+      if (inputEl) inputEl.value = String(val);
+    });
+  });
+  document.querySelector<HTMLInputElement>("#modal-muse-sweep-interval-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+      if (raw === "") {
+        modal.museAutoApproveSweepIntervalMins = 0;
+        return;
+      }
+      const parsed = Math.round(Number(raw));
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        modal.museAutoApproveSweepIntervalMins = clampMuseSweepIntervalMins(parsed);
+      }
+    }
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-muse-sweep-interval-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "settings" || modal.saving) return;
+      const val = clampMuseSweepIntervalMins(btn.dataset.museSweepIntervalPreset);
+      modal.museAutoApproveSweepIntervalMins = val;
+      const inputEl = document.querySelector<HTMLInputElement>("#modal-muse-sweep-interval-input");
+      if (inputEl) inputEl.value = String(val);
+    });
+  });
+  document.querySelector<HTMLButtonElement>("#modal-muse-sweep-start-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "settings" || modal.saving || museApprovalSweepStatus?.running) return;
+    museApprovalSweepError = null;
+    try {
+      const st = await invoke<MuseApprovalSweepStatus>("start_muse_approval_sweep", {
+        config: {
+          enabled: true,
+          preferSingleAllow: modal.museAutoApprovePreferSingle,
+          allowAllPermissions: modal.museAutoApproveAllowAll,
+          cooldownMs: Math.max(1200, Math.min(30000, Math.round(Number(modal.museAutoApproveCooldownMs) || 4000))),
+          extraDangerKeywords: modal.museAutoApproveExtraDanger.trim(),
+          pollConcurrency: clampMuseConcurrency(modal.museAutoApprovePollConcurrency, 10),
+          sweepConcurrency: clampMuseConcurrency(modal.museAutoApproveSweepConcurrency, 10),
+          sweepIntervalMins: clampMuseSweepIntervalMins(modal.museAutoApproveSweepIntervalMins),
+        },
+      });
+      museApprovalSweepStatus = st;
+      patchMuseApprovalSweepSlotInDom();
+    } catch (err) {
+      museApprovalSweepError = String(err);
+      patchMuseApprovalSweepSlotInDom();
+    }
+  });
+  document.querySelector<HTMLButtonElement>("#modal-muse-sweep-stop-btn")?.addEventListener("click", async () => {
+    try {
+      const st = await invoke<MuseApprovalSweepStatus>("stop_muse_approval_sweep");
+      museApprovalSweepStatus = st;
+      patchMuseApprovalSweepSlotInDom();
+    } catch (err) {
+      museApprovalSweepError = String(err);
+      patchMuseApprovalSweepSlotInDom();
+    }
+  });
   document.querySelector<HTMLSelectElement>("#modal-translation-engine")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.translationEngine = (ev.currentTarget as HTMLSelectElement).value;
@@ -25292,9 +25581,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLInputElement>("#modal-max-warm-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "settings") {
-      const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+      if (raw === "") {
+        modal.maxWarmDesktopViews = 0;
+        return;
+      }
+      const parsed = Number.parseInt(raw, 10);
       modal.maxWarmDesktopViews = Number.isFinite(parsed)
-        ? Math.min(24, Math.max(2, parsed))
+        ? Math.min(24, Math.max(0, parsed))
         : 10;
     }
   });
@@ -25304,7 +25598,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind !== "settings" || modal.saving) return;
       const parsed = Number.parseInt(btn.dataset.maxWarmPreset ?? "10", 10);
       modal.maxWarmDesktopViews = Number.isFinite(parsed)
-        ? Math.min(24, Math.max(2, parsed))
+        ? Math.min(24, Math.max(0, parsed))
         : 10;
       const input = document.querySelector<HTMLInputElement>("#modal-max-warm-input");
       if (input) input.value = String(modal.maxWarmDesktopViews);
@@ -27428,6 +27722,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               Math.min(30000, Math.round(Number(currentModal.museAutoApproveCooldownMs) || 4000))
             ),
             extraDangerKeywords: currentModal.museAutoApproveExtraDanger.trim(),
+            pollConcurrency: clampMuseConcurrency(currentModal.museAutoApprovePollConcurrency, 10),
+            sweepConcurrency: clampMuseConcurrency(currentModal.museAutoApproveSweepConcurrency, 10),
+            sweepIntervalMins: clampMuseSweepIntervalMins(currentModal.museAutoApproveSweepIntervalMins),
           },
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
@@ -27714,14 +28011,103 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   };
 
+  const resolveGroupInsertTarget = (): {
+    mode: "group";
+    groupId: string;
+    selectionStart: number;
+    selectionEnd: number;
+  } | null => {
+    const gid = state.activeGroupId;
+    if (!gid) return null;
+    const inputEl = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+    const curVal = groupDrafts[gid] ?? inputEl?.value ?? "";
+    const savedSel = groupInputSelections[gid];
+    const selectionStart =
+      inputEl && document.activeElement === inputEl
+        ? (inputEl.selectionStart ?? curVal.length)
+        : (savedSel?.start ?? curVal.length);
+    const selectionEnd =
+      inputEl && document.activeElement === inputEl
+        ? (inputEl.selectionEnd ?? selectionStart)
+        : (savedSel?.end ?? selectionStart);
+    return { mode: "group", groupId: gid, selectionStart, selectionEnd };
+  };
+
+  const resolveDirectInsertTarget = (
+    providerId: ProviderId,
+    uuid: string
+  ): {
+    mode: "direct";
+    providerId: ProviderId;
+    uuid: string;
+    selectionStart: number;
+    selectionEnd: number;
+  } => {
+    const draftKey = `${providerId}:${uuid}`;
+    const inputEl = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
+    const curVal = cueDirectDrafts[draftKey] ?? inputEl?.value ?? "";
+    const savedSel = directInputSelections[draftKey];
+    const selectionStart =
+      inputEl && document.activeElement === inputEl
+        ? (inputEl.selectionStart ?? curVal.length)
+        : (savedSel?.start ?? curVal.length);
+    const selectionEnd =
+      inputEl && document.activeElement === inputEl
+        ? (inputEl.selectionEnd ?? selectionStart)
+        : (savedSel?.end ?? selectionStart);
+    return { mode: "direct", providerId, uuid, selectionStart, selectionEnd };
+  };
+
+  const resolveFallbackInsertTarget = ():
+    | {
+        mode: "direct" | "web";
+        providerId: ProviderId;
+        uuid: string;
+        selectionStart?: number;
+        selectionEnd?: number;
+      }
+    | {
+        mode: "group";
+        groupId: string;
+        selectionStart?: number;
+        selectionEnd?: number;
+      }
+    | { mode: "clipboard" } => {
+    if (viewMode === "groups" && state.activeGroupId) {
+      const grpTarget = resolveGroupInsertTarget();
+      if (grpTarget) return grpTarget;
+    }
+    if (state.activeAccount) {
+      const { providerId, uuid } = state.activeAccount;
+      const acc = state.accounts.find((a) => a.providerId === providerId && a.uuid === uuid);
+      if (usesNativeDirectStage(acc)) {
+        return resolveDirectInsertTarget(providerId, uuid);
+      }
+      return { mode: "web", providerId, uuid };
+    }
+    return { mode: "clipboard" };
+  };
+
   const openPromptTemplatesModal = async (
-    insertTarget?: {
-      mode: "direct" | "web";
-      providerId: ProviderId;
-      uuid: string;
-      selectionStart?: number;
-      selectionEnd?: number;
-    } | null
+    insertTarget?:
+      | {
+          mode: "direct" | "web";
+          providerId: ProviderId;
+          uuid: string;
+          selectionStart?: number;
+          selectionEnd?: number;
+        }
+      | {
+          mode: "group";
+          groupId: string;
+          selectionStart?: number;
+          selectionEnd?: number;
+        }
+      | {
+          mode: "clipboard";
+        }
+      | null,
+    titleKind: "templates" | "shortcuts" = "shortcuts"
   ) => {
     if (modal.kind !== "none") return;
     await setModal({
@@ -27731,7 +28117,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       titleDraft: "",
       contentDraft: "",
       searchQuery: "",
-      insertTarget: insertTarget ?? null,
+      titleKind,
+      insertTarget: insertTarget ?? resolveFallbackInsertTarget(),
     });
   };
 
@@ -27767,32 +28154,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const uuid = btn.dataset.accountUuid || "";
     if (!uuid) return;
     if (mode === "direct") {
-      const draftKey = `${providerId}:${uuid}`;
-      const inputEl = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
-      const curVal = cueDirectDrafts[draftKey] ?? inputEl?.value ?? "";
-      const savedSel = directInputSelections[draftKey];
-      const selectionStart =
-        inputEl && document.activeElement === inputEl
-          ? (inputEl.selectionStart ?? curVal.length)
-          : (savedSel?.start ?? curVal.length);
-      const selectionEnd =
-        inputEl && document.activeElement === inputEl
-          ? (inputEl.selectionEnd ?? selectionStart)
-          : (savedSel?.end ?? selectionStart);
-      void openPromptTemplatesModal({
-        mode: "direct",
-        providerId,
-        uuid,
-        selectionStart,
-        selectionEnd,
-      });
+      void openPromptTemplatesModal(resolveDirectInsertTarget(providerId, uuid), "templates");
       return;
     }
-    void openPromptTemplatesModal({
-      mode: "web",
-      providerId,
-      uuid,
-    });
+    void openPromptTemplatesModal(
+      {
+        mode: "web",
+        providerId,
+        uuid,
+      },
+      "templates"
+    );
   });
 
   document.querySelector("#open-dashboard-btn")?.addEventListener("click", () => {
@@ -27802,13 +28174,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void openCustomProviderModal();
   });
   document.querySelector("#open-prompt-templates-btn")?.addEventListener("click", () => {
-    void openPromptTemplatesModal();
+    void openPromptTemplatesModal(resolveFallbackInsertTarget(), "shortcuts");
   });
-  document.querySelector("#direct-template-btn")?.addEventListener("click", () => {
-    void openPromptTemplatesModal();
+  document.querySelector<HTMLButtonElement>("#direct-template-btn")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const providerId = btn.dataset.providerId || state.activeAccount?.providerId || "";
+    const uuid = btn.dataset.accountUuid || state.activeAccount?.uuid || "";
+    if (providerId && uuid) {
+      void openPromptTemplatesModal(resolveDirectInsertTarget(providerId, uuid), "shortcuts");
+    } else {
+      void openPromptTemplatesModal(resolveFallbackInsertTarget(), "shortcuts");
+    }
   });
   document.querySelector("#group-template-btn")?.addEventListener("click", () => {
-    void openPromptTemplatesModal();
+    void openPromptTemplatesModal(resolveGroupInsertTarget() ?? resolveFallbackInsertTarget(), "shortcuts");
   });
   document.querySelector("#direct-note-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
@@ -28213,11 +28592,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-insert-tpl-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const cur = modal;
-      if (cur.kind !== "prompt-templates" || cur.saving || !cur.insertTarget) return;
+      if (cur.kind !== "prompt-templates" || cur.saving) return;
       const tpl = (state.promptTemplates ?? []).find((item) => item.id === btn.dataset.insertTplId);
       if (!tpl) return;
-      const target = cur.insertTarget;
+      const target = cur.insertTarget ?? { mode: "clipboard" as const };
       await setModal({ kind: "none" });
+      if (target.mode === "group") {
+        const curText = groupDrafts[target.groupId] ?? "";
+        const start = Math.max(0, Math.min(curText.length, target.selectionStart ?? curText.length));
+        const end = Math.max(start, Math.min(curText.length, target.selectionEnd ?? start));
+        const nextVal = curText.slice(0, start) + tpl.content + curText.slice(end);
+        const nextCaret = start + tpl.content.length;
+        groupDrafts[target.groupId] = nextVal;
+        groupInputSelections[target.groupId] = { start: nextCaret, end: nextCaret };
+        rerenderPreservingScroll();
+        requestAnimationFrame(() => {
+          const inputEl = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+          if (inputEl) {
+            inputEl.value = nextVal;
+            inputEl.focus();
+            inputEl.setSelectionRange(nextCaret, nextCaret);
+            autoResizeComposerTextarea(inputEl);
+          }
+        });
+        return;
+      }
       if (target.mode === "direct") {
         const draftKey = `${target.providerId}:${target.uuid}`;
         const curText = cueDirectDrafts[draftKey] ?? "";
@@ -28237,6 +28636,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             autoResizeComposerTextarea(inputEl);
           }
         });
+        return;
+      }
+      if (target.mode === "clipboard") {
+        try {
+          await navigator.clipboard.writeText(tpl.content);
+        } catch {
+          // ignore clipboard permission fallback error
+        }
+        if (snapshot) {
+          snapshot.notice = t("Template copied to clipboard");
+          rerenderPreservingScroll();
+        }
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -29059,6 +29470,17 @@ async function bootstrap(): Promise<void> {
       }),
       3000,
       "listen:download-event"
+    ),
+    withBootTimeout(
+      listen<MuseApprovalSweepStatus>("muse-approval-sweep-progress", (event) => {
+    museApprovalSweepStatus = event.payload;
+    if (event.payload.running) {
+      museApprovalSweepError = null;
+    }
+    patchMuseApprovalSweepSlotInDom();
+      }),
+      3000,
+      "listen:muse-approval-sweep-progress"
     ),
   ]);
 

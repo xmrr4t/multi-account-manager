@@ -224,7 +224,7 @@ fn default_reply_sound_preset() -> String {
 
 pub const MIN_UI_ZOOM_PERCENT: u16 = 70;
 pub const MAX_UI_ZOOM_PERCENT: u16 = 150;
-pub const MIN_WARM_DESKTOP_VIEWS: u8 = 2;
+pub const MIN_WARM_DESKTOP_VIEWS: u8 = 0;
 pub const MAX_WARM_DESKTOP_VIEWS_LIMIT: u8 = 24;
 pub const DEFAULT_WARM_DESKTOP_VIEWS: u8 = 10;
 pub const MIN_GROUP_MEMBERS: u16 = 2;
@@ -753,6 +753,27 @@ fn default_muse_auto_approve_cooldown_ms() -> u32 {
   4000
 }
 
+pub const DEFAULT_MUSE_AUTO_APPROVE_CONCURRENCY: u16 = 10;
+pub const MIN_MUSE_AUTO_APPROVE_CONCURRENCY: u16 = 1;
+pub const MAX_MUSE_AUTO_APPROVE_CONCURRENCY: u16 = 30;
+pub const MAX_MUSE_APPROVAL_SWEEP_INTERVAL_MINS: u16 = 1440;
+
+fn default_muse_auto_approve_concurrency() -> u16 {
+  DEFAULT_MUSE_AUTO_APPROVE_CONCURRENCY
+}
+
+pub fn normalize_muse_auto_approve_concurrency(raw: u16) -> u16 {
+  if raw == 0 {
+    DEFAULT_MUSE_AUTO_APPROVE_CONCURRENCY
+  } else {
+    raw.clamp(MIN_MUSE_AUTO_APPROVE_CONCURRENCY, MAX_MUSE_AUTO_APPROVE_CONCURRENCY)
+  }
+}
+
+pub fn normalize_muse_approval_sweep_interval_mins(raw: u16) -> u16 {
+  raw.min(MAX_MUSE_APPROVAL_SWEEP_INTERVAL_MINS)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MuseAutoApproveConfig {
@@ -766,6 +787,12 @@ pub struct MuseAutoApproveConfig {
   pub cooldown_ms: u32,
   #[serde(default)]
   pub extra_danger_keywords: String,
+  #[serde(default = "default_muse_auto_approve_concurrency")]
+  pub poll_concurrency: u16,
+  #[serde(default = "default_muse_auto_approve_concurrency")]
+  pub sweep_concurrency: u16,
+  #[serde(default)]
+  pub sweep_interval_mins: u16,
 }
 
 impl Default for MuseAutoApproveConfig {
@@ -776,6 +803,9 @@ impl Default for MuseAutoApproveConfig {
       allow_all_permissions: false,
       cooldown_ms: default_muse_auto_approve_cooldown_ms(),
       extra_danger_keywords: String::new(),
+      poll_concurrency: DEFAULT_MUSE_AUTO_APPROVE_CONCURRENCY,
+      sweep_concurrency: DEFAULT_MUSE_AUTO_APPROVE_CONCURRENCY,
+      sweep_interval_mins: 0,
     }
   }
 }
@@ -787,6 +817,9 @@ pub fn normalize_muse_auto_approve_config(mut cfg: MuseAutoApproveConfig) -> Mus
     cfg.cooldown_ms.clamp(1200, 30_000)
   };
   cfg.extra_danger_keywords = cfg.extra_danger_keywords.trim().chars().take(1000).collect();
+  cfg.poll_concurrency = normalize_muse_auto_approve_concurrency(cfg.poll_concurrency);
+  cfg.sweep_concurrency = normalize_muse_auto_approve_concurrency(cfg.sweep_concurrency);
+  cfg.sweep_interval_mins = normalize_muse_approval_sweep_interval_mins(cfg.sweep_interval_mins);
   cfg
 }
 

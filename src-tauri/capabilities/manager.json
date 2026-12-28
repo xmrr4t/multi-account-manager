@@ -178,6 +178,9 @@
     "allow-read-clipboard-image",
     "allow-record-client-diagnostic-log",
     "allow-record-telemetry-feature",
-    "allow-submit-diagnostic-report"
+    "allow-submit-diagnostic-report",
+    "allow-get-muse-approval-sweep-status",
+    "allow-start-muse-approval-sweep",
+    "allow-stop-muse-approval-sweep"
   ]
 }

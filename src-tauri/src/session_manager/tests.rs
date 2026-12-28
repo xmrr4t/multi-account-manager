@@ -1971,7 +1971,20 @@
       allow_all_permissions: false,
       cooldown_ms: 4000,
       extra_danger_keywords: "production, drop table".to_string(),
+      ..MuseAutoApproveConfig::default()
     };
+    let norm = normalize_muse_auto_approve_config(MuseAutoApproveConfig {
+      poll_concurrency: 0,
+      sweep_concurrency: 99,
+      sweep_interval_mins: 5000,
+      ..single_cfg.clone()
+    });
+    assert_eq!(norm.poll_concurrency, 10);
+    assert_eq!(norm.sweep_concurrency, 30);
+    assert_eq!(norm.sweep_interval_mins, 1440);
+    assert_eq!(normalize_max_warm_desktop_views(0), 0);
+    assert_eq!(normalize_max_warm_desktop_views(1), 1);
+    assert_eq!(normalize_max_warm_desktop_views(99), 24);
     assert_eq!(
       pick_protocol_auto_approve_decision(&ProviderId::muse(), &perm_req, Some(&single_cfg))
         .as_deref(),

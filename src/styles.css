@@ -11435,10 +11435,15 @@ body.wx-col-resizing * {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 6px 10px 6px 6px;
   border: 1px solid var(--wx-border);
   border-radius: 8px;
   background: var(--wx-card-bg);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.tpl-item:hover {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--wx-border));
 }
 
 .tpl-item-main {
@@ -11446,10 +11451,42 @@ body.wx-col-resizing * {
   min-width: 0;
 }
 
+.tpl-item-paste-area {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 6px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  min-block-size: 36px;
+  justify-content: center;
+  transition: background-color 140ms ease;
+}
+
+.tpl-item-paste-area:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.tpl-item-paste-area:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.tpl-item-paste-area:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .tpl-item-head {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .tpl-shortcut {
@@ -11468,6 +11505,8 @@ body.wx-col-resizing * {
 }
 
 .tpl-preview {
+  display: block;
+  width: 100%;
   font-size: 11.5px;
   color: var(--wx-text-sub);
   overflow: hidden;
@@ -16083,4 +16122,107 @@ body.wx-split-dragging {
     min-block-size: 44px;
     padding: 11px 14px;
   }
+}
+
+/* Muse full-fleet approval sweep panel in Settings */
+.muse-sweep-panel {
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel-bg, var(--list-bg)) 55%, transparent);
+}
+
+.muse-sweep-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.muse-sweep-progress-box {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg, var(--panel-bg)) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-sweep-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.muse-sweep-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.muse-sweep-badge.is-running {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+
+.muse-sweep-badge.is-done {
+  background: rgba(34, 197, 94, 0.16);
+  color: #16a34a;
+}
+
+.muse-sweep-badge.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+}
+
+:root[data-theme="dark"] .muse-sweep-badge.is-done {
+  color: #4ade80;
+}
+
+:root[data-theme="dark"] .muse-sweep-badge.is-warn {
+  color: #fbbf24;
+}
+
+.muse-sweep-meta {
+  color: var(--text-sub, var(--text-muted));
+  font-size: 11.5px;
+}
+
+.muse-sweep-count {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--text-main);
+  font-size: 12px;
+}
+
+.muse-sweep-bar {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--primary);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.muse-sweep-stats {
+  font-size: 11.5px;
+  color: var(--text-sub, var(--text-muted));
+  line-height: 1.4;
+}
+
+.muse-sweep-error {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+  font-size: 12px;
 }

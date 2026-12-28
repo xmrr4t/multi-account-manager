@@ -1174,6 +1174,9 @@ impl SessionManager {
               if let Some(entry) = locked.warm_pool.get_mut(member_key) {
                 entry.last_used_ms = now_ms();
               }
+              if Self::effective_max_warm_views(&locked.store.settings) == 0 {
+                Self::evict_warm_pool_if_needed(app, &mut locked, None, 0);
+              }
               Self::apply_desktop_layout_locked(app, &locked);
             }
             reply

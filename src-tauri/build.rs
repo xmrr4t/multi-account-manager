@@ -171,6 +171,9 @@ const APP_COMMANDS: &[&str] = &[
   "record_client_diagnostic_log",
   "record_telemetry_feature",
   "submit_diagnostic_report",
+  "get_muse_approval_sweep_status",
+  "start_muse_approval_sweep",
+  "stop_muse_approval_sweep",
 ];
 
 fn inject_local_build_env() {

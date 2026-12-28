@@ -2933,8 +2933,16 @@ impl SessionManager {
       {
         return Ok(None);
       }
-      let max_warm = Self::effective_max_warm_views(&locked.store.settings)
-        .max(min_capacity.unwrap_or(0));
+      let raw_max_warm = Self::effective_max_warm_views(&locked.store.settings);
+      if !allow_evict_for_group && raw_max_warm == 0 && min_capacity.is_none() {
+        return Ok(None);
+      }
+      let max_warm = if allow_evict_for_group && raw_max_warm == 0 {
+        GROUP_MAX_CONCURRENT_WORKERS
+      } else {
+        raw_max_warm
+      }
+      .max(min_capacity.unwrap_or(0));
       if allow_evict_for_group && locked.warm_pool.len() >= max_warm {
         Self::evict_warm_pool_if_needed(
           app,
@@ -2969,8 +2977,16 @@ impl SessionManager {
       if let Some(entry) = locked.warm_pool.get(&key) {
         return Ok(Some((entry.view_instance_id, entry.readiness.subscribe())));
       }
-      let max_warm = Self::effective_max_warm_views(&locked.store.settings)
-        .max(min_capacity.unwrap_or(0));
+      let raw_max_warm = Self::effective_max_warm_views(&locked.store.settings);
+      if !allow_evict_for_group && raw_max_warm == 0 && min_capacity.is_none() {
+        return Ok(None);
+      }
+      let max_warm = if allow_evict_for_group && raw_max_warm == 0 {
+        GROUP_MAX_CONCURRENT_WORKERS
+      } else {
+        raw_max_warm
+      }
+      .max(min_capacity.unwrap_or(0));
       if locked.store.pending_cleanup.contains(&key)
         || locked.warm_pool.len() >= max_warm
         || (!allow_evict_for_group
@@ -3075,6 +3091,9 @@ impl SessionManager {
           return Ok(());
         };
         let max_warm = Self::effective_max_warm_views(&locked.store.settings);
+        if max_warm == 0 {
+          return Ok(());
+        }
         if locked.warm_pool.len() >= max_warm {
           Self::evict_warm_pool_if_needed(
             app,
@@ -3112,6 +3131,7 @@ impl SessionManager {
         let in_flight = locked.warm_pool.values().filter(|e| !e.paint_ready).count();
         let max_warm = Self::effective_max_warm_views(&locked.store.settings);
         if locked.active_group_id.is_some()
+          || max_warm == 0
           || locked.warm_pool.len() >= max_warm
           || in_flight >= MAX_CONCURRENT_PREWARMS
         {

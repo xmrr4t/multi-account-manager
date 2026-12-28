@@ -2002,6 +2002,42 @@ async fn submit_diagnostic_report(
 }
 
 #[tauri::command]
+async fn get_muse_approval_sweep_status(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<session_manager::MuseApprovalSweepStatus, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman manajemen akun yang dapat membaca status pemindaian persetujuan Muse".to_string());
+  }
+  Ok(mgr.get_muse_approval_sweep_status())
+}
+
+#[tauri::command]
+async fn start_muse_approval_sweep(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  config: Option<storage::MuseAutoApproveConfig>,
+) -> Result<session_manager::MuseApprovalSweepStatus, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman manajemen akun yang dapat memulai pemindaian persetujuan Muse".to_string());
+  }
+  Ok(mgr.start_muse_approval_sweep(&app, "manual", config).await)
+}
+
+#[tauri::command]
+async fn stop_muse_approval_sweep(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<session_manager::MuseApprovalSweepStatus, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman manajemen akun yang dapat menghentikan pemindaian persetujuan Muse".to_string());
+  }
+  Ok(mgr.stop_muse_approval_sweep(&app))
+}
+
+#[tauri::command]
 async fn update_app_settings(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4532,6 +4568,9 @@ pub fn run() {
       build_diagnostic_preview,
       export_diagnostic_bundle,
       submit_diagnostic_report,
+      get_muse_approval_sweep_status,
+      start_muse_approval_sweep,
+      stop_muse_approval_sweep,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

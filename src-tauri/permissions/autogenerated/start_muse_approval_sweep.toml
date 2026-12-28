@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-muse-approval-sweep"
+description = "Enables the start_muse_approval_sweep command without any pre-configured scope."
+commands.allow = ["start_muse_approval_sweep"]
+
+[[permission]]
+identifier = "deny-start-muse-approval-sweep"
+description = "Denies the start_muse_approval_sweep command without any pre-configured scope."
+commands.deny = ["start_muse_approval_sweep"]

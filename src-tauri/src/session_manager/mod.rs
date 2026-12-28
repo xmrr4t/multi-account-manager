@@ -17,7 +17,8 @@ use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
   load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_group_members,
   normalize_max_warm_desktop_views,
-  normalize_muse_auto_approve_config, normalize_reply_sound_preset, normalize_ui_zoom_percent,
+  normalize_muse_auto_approve_concurrency, normalize_muse_auto_approve_config,
+  normalize_reply_sound_preset, normalize_ui_zoom_percent,
   normalize_uuid, now_ms, parse_cue_role_uuid, AccountKey, AccountRecord, AccountStorage,
   AccountsStoreFile, AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings,
   AuthState, CloudSyncProvider, ConflictItem, CueDirectChatRecord, CustomProviderRecord,
@@ -30,9 +31,7 @@ use crate::storage::{
 };
 #[cfg_attr(not(desktop), allow(unused_imports))]
 use serde::{Deserialize, Serialize};
-#[cfg(desktop)]
-use std::collections::VecDeque;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1296,7 +1295,28 @@ pub struct SessionManager {
   self_hosted_rt: Arc<crate::self_hosted_sync::SelfHostedRealtimeRuntime>,
   group_stop_versions: std::sync::Mutex<HashMap<String, u64>>,
   in_flight_protocol_muse: std::sync::Mutex<HashMap<AccountKey, usize>>,
+  muse_sweep_status: Arc<std::sync::Mutex<MuseApprovalSweepStatus>>,
+  muse_sweep_cancel: Arc<AtomicBool>,
+  muse_last_scheduled_sweep_ms: AtomicU64,
   pub(crate) inner: Mutex<InnerState>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseApprovalSweepStatus {
+  pub running: bool,
+  pub trigger: String,
+  pub concurrency: u16,
+  pub total: usize,
+  pub checked: usize,
+  pub approved: usize,
+  pub accounts_with_approvals: usize,
+  pub skipped_live_webview: usize,
+  pub skipped_no_cookie: usize,
+  pub failed: usize,
+  pub cancelled: bool,
+  pub started_at_ms: u64,
+  pub finished_at_ms: Option<u64>,
 }
 
 struct MuseInFlightGuard<'a> {
@@ -1484,6 +1504,9 @@ impl SessionManager {
       self_hosted_rt,
       group_stop_versions: std::sync::Mutex::new(HashMap::new()),
       in_flight_protocol_muse: std::sync::Mutex::new(HashMap::new()),
+      muse_sweep_status: Arc::new(std::sync::Mutex::new(MuseApprovalSweepStatus::default())),
+      muse_sweep_cancel: Arc::new(AtomicBool::new(false)),
+      muse_last_scheduled_sweep_ms: AtomicU64::new(now_ms()),
       inner: Mutex::new(InnerState {
         storage: loaded.storage,
         app_data_dir,
@@ -1814,6 +1837,270 @@ impl SessionManager {
     res
   }
 
+  pub fn get_muse_approval_sweep_status(&self) -> MuseApprovalSweepStatus {
+    self
+      .muse_sweep_status
+      .lock()
+      .map(|g| g.clone())
+      .unwrap_or_default()
+  }
+
+  pub fn stop_muse_approval_sweep(&self, app: &AppHandle) -> MuseApprovalSweepStatus {
+    self.muse_sweep_cancel.store(true, Ordering::SeqCst);
+    let snap = {
+      let mut g = self.muse_sweep_status.lock().unwrap_or_else(|e| e.into_inner());
+      if g.running {
+        g.cancelled = true;
+      }
+      g.clone()
+    };
+    let _ = app.emit_to("manager", "muse-approval-sweep-progress", &snap);
+    snap
+  }
+
+  pub async fn start_muse_approval_sweep(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    trigger: &str,
+    override_cfg: Option<MuseAutoApproveConfig>,
+  ) -> MuseApprovalSweepStatus {
+    {
+      let g = self.muse_sweep_status.lock().unwrap_or_else(|e| e.into_inner());
+      if g.running {
+        return g.clone();
+      }
+    }
+
+    let effective_cfg = normalize_muse_auto_approve_config(match override_cfg {
+      Some(c) => c,
+      None => self.muse_auto_approve_cfg.read().unwrap().clone(),
+    });
+    let concurrency = normalize_muse_auto_approve_concurrency(effective_cfg.sweep_concurrency);
+    let started_at_ms = now_ms();
+
+    let (targets, skipped_live_webview) = {
+      let locked = self.inner.lock().await;
+      let in_flight: HashSet<AccountKey> = self
+        .in_flight_protocol_muse
+        .lock()
+        .map(|g| g.keys().cloned().collect())
+        .unwrap_or_default();
+      let mut seen = HashSet::new();
+      let mut out: Vec<(AccountKey, Option<Url>)> = Vec::new();
+      let mut skipped_live = 0usize;
+
+      for acc in &locked.store.accounts {
+        if !acc.provider_id.is_muse() || acc.auth_state != AuthState::Authenticated {
+          continue;
+        }
+        let base = base_account_key(&AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
+        });
+        if !seen.insert(base.clone()) {
+          continue;
+        }
+        if in_flight.contains(&base) {
+          skipped_live += 1;
+          continue;
+        }
+        #[cfg(desktop)]
+        {
+          // Live (non-suspended) Desktop Muse WebViews are handled by the DOM/Radix watcher.
+          let has_live_desktop_webview = locked
+            .warm_pool
+            .get(&base)
+            .is_some_and(|e| !e.suspended.load(Ordering::SeqCst));
+          if has_live_desktop_webview {
+            skipped_live += 1;
+            continue;
+          }
+        }
+        if let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) {
+          out.push((base, proxy));
+        }
+      }
+      (out, skipped_live)
+    };
+
+    let total = targets.len();
+    let initial_status = MuseApprovalSweepStatus {
+      running: total > 0,
+      trigger: trigger.to_string(),
+      concurrency,
+      total,
+      checked: 0,
+      approved: 0,
+      accounts_with_approvals: 0,
+      skipped_live_webview,
+      skipped_no_cookie: 0,
+      failed: 0,
+      cancelled: false,
+      started_at_ms,
+      finished_at_ms: if total == 0 { Some(started_at_ms) } else { None },
+    };
+
+    {
+      let mut g = self.muse_sweep_status.lock().unwrap_or_else(|e| e.into_inner());
+      if g.running {
+        return g.clone();
+      }
+      *g = initial_status.clone();
+    }
+    self.muse_sweep_cancel.store(false, Ordering::SeqCst);
+    self.muse_last_scheduled_sweep_ms.store(started_at_ms, Ordering::SeqCst);
+    let _ = app.emit_to("manager", "muse-approval-sweep-progress", &initial_status);
+
+    if total == 0 {
+      return initial_status;
+    }
+
+    let mgr = Arc::clone(self);
+    let app_handle = app.clone();
+    let queue = Arc::new(std::sync::Mutex::new(VecDeque::from(targets)));
+    let worker_count = (concurrency as usize).clamp(1, 30).min(total);
+    let last_emit_ms = Arc::new(AtomicU64::new(started_at_ms));
+
+    tauri::async_runtime::spawn(async move {
+      let mut handles = Vec::with_capacity(worker_count);
+      for _ in 0..worker_count {
+        let mgr_w = Arc::clone(&mgr);
+        let app_w = app_handle.clone();
+        let queue_w = Arc::clone(&queue);
+        let cfg_w = effective_cfg.clone();
+        let last_emit_w = Arc::clone(&last_emit_ms);
+        handles.push(tauri::async_runtime::spawn(async move {
+          loop {
+            if mgr_w.muse_sweep_cancel.load(Ordering::SeqCst) {
+              break;
+            }
+            let next_item = {
+              let mut q = queue_w.lock().unwrap_or_else(|e| e.into_inner());
+              q.pop_front()
+            };
+            let Some((key, proxy_url)) = next_item else {
+              break;
+            };
+
+            // Re-check live WebView / active stream right before touching each account.
+            let should_skip_live = {
+              let in_flight = mgr_w
+                .in_flight_protocol_muse
+                .lock()
+                .map(|g| g.contains_key(&key))
+                .unwrap_or(false);
+              if in_flight {
+                true
+              } else {
+                #[cfg(desktop)]
+                {
+                  let locked = mgr_w.inner.lock().await;
+                  locked
+                    .warm_pool
+                    .get(&key)
+                    .is_some_and(|e| !e.suspended.load(Ordering::SeqCst))
+                }
+                #[cfg(not(desktop))]
+                {
+                  false
+                }
+              }
+            };
+
+            let mut inc_approved = 0usize;
+            let mut inc_acct_approved = 0usize;
+            let mut inc_skipped_live = 0usize;
+            let mut inc_skipped_cookie = 0usize;
+            let mut inc_failed = 0usize;
+
+            if should_skip_live {
+              inc_skipped_live = 1;
+            } else {
+              let cookie_header = mgr_w
+                .read_protocol_cookie_header_for_key(&app_w, &key)
+                .await
+                .unwrap_or_default();
+              if cookie_header.trim().is_empty() {
+                inc_skipped_cookie = 1;
+              } else if !mgr_w.muse_sweep_cancel.load(Ordering::SeqCst) {
+                let poll_cfg = cfg_w.clone();
+                match crate::protocol_muse::poll_and_decide_pending_approvals(
+                  proxy_url.as_ref(),
+                  &cookie_header,
+                  |req| pick_protocol_auto_approve_decision(&ProviderId::muse(), req, Some(&poll_cfg)),
+                )
+                .await
+                {
+                  Ok(count) => {
+                    if count > 0 {
+                      inc_approved = count;
+                      inc_acct_approved = 1;
+                    }
+                  }
+                  Err(_) => {
+                    inc_failed = 1;
+                  }
+                }
+              }
+            }
+
+            let snap_to_emit = {
+              let mut st = mgr_w
+                .muse_sweep_status
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+              st.checked = st.checked.saturating_add(1);
+              st.approved = st.approved.saturating_add(inc_approved);
+              st.accounts_with_approvals = st
+                .accounts_with_approvals
+                .saturating_add(inc_acct_approved);
+              st.skipped_live_webview = st
+                .skipped_live_webview
+                .saturating_add(inc_skipped_live);
+              st.skipped_no_cookie = st.skipped_no_cookie.saturating_add(inc_skipped_cookie);
+              st.failed = st.failed.saturating_add(inc_failed);
+              let t_now = now_ms();
+              let prev_emit = last_emit_w.load(Ordering::Relaxed);
+              if st.checked <= 3
+                || st.checked == st.total
+                || t_now.saturating_sub(prev_emit) >= 150
+              {
+                last_emit_w.store(t_now, Ordering::Relaxed);
+                Some(st.clone())
+              } else {
+                None
+              }
+            };
+            if let Some(snap) = snap_to_emit {
+              let _ = app_w.emit_to("manager", "muse-approval-sweep-progress", &snap);
+            }
+          }
+        }));
+      }
+
+      for h in handles {
+        let _ = h.await;
+      }
+
+      let finished_at = now_ms();
+      let was_cancelled = mgr.muse_sweep_cancel.load(Ordering::SeqCst);
+      let final_snap = {
+        let mut st = mgr
+          .muse_sweep_status
+          .lock()
+          .unwrap_or_else(|e| e.into_inner());
+        st.running = false;
+        st.cancelled = was_cancelled;
+        st.finished_at_ms = Some(finished_at);
+        st.clone()
+      };
+      mgr.muse_last_scheduled_sweep_ms.store(finished_at, Ordering::SeqCst);
+      let _ = app_handle.emit_to("manager", "muse-approval-sweep-progress", &final_snap);
+    });
+
+    initial_status
+  }
+
   fn start_webview_auto_approve_watcher(self: &Arc<Self>, app: AppHandle) {
     let mgr = Arc::clone(self);
     tauri::async_runtime::spawn(async move {
@@ -2026,6 +2313,21 @@ impl SessionManager {
           });
         }
 
+        if muse_auto_on && muse_cfg_snap.sweep_interval_mins > 0 {
+          let interval_ms = (muse_cfg_snap.sweep_interval_mins as u64) * 60_000;
+          let last_ms = mgr.muse_last_scheduled_sweep_ms.load(Ordering::SeqCst);
+          let sweep_running = mgr
+            .muse_sweep_status
+            .lock()
+            .map(|g| g.running)
+            .unwrap_or(false);
+          if !sweep_running && now.saturating_sub(last_ms) >= interval_ms {
+            let _ = mgr
+              .start_muse_approval_sweep(&app, "scheduled", None)
+              .await;
+          }
+        }
+
         let targets: Vec<(AccountKey, Option<Url>)> = targets
           .into_iter()
           .filter(|(k, _)| !resolving_muse_accounts.contains(k))
@@ -2034,21 +2336,47 @@ impl SessionManager {
           tokio::time::sleep(std::time::Duration::from_secs(3)).await;
           continue;
         }
-        for (key, proxy_url) in targets {
-          let cookie_header = mgr
-            .read_protocol_cookie_header_for_key(&app, &key)
-            .await
-            .unwrap_or_default();
-          if cookie_header.trim().is_empty() {
-            continue;
-          }
+        let poll_concurrency =
+          (normalize_muse_auto_approve_concurrency(muse_cfg_snap.poll_concurrency) as usize)
+            .min(targets.len())
+            .max(1);
+        let target_queue = Arc::new(std::sync::Mutex::new(VecDeque::from(targets)));
+        let mut poll_handles = Vec::with_capacity(poll_concurrency);
+        for _ in 0..poll_concurrency {
+          let mgr_p = Arc::clone(&mgr);
+          let app_p = app.clone();
+          let q_p = Arc::clone(&target_queue);
           let poll_cfg = muse_cfg_snap.clone();
-          let _ = crate::protocol_muse::poll_and_decide_pending_approvals(
-            proxy_url.as_ref(),
-            &cookie_header,
-            |req| pick_protocol_auto_approve_decision(&ProviderId::muse(), req, Some(&poll_cfg)),
-          )
-          .await;
+          poll_handles.push(tauri::async_runtime::spawn(async move {
+            loop {
+              if !mgr_p.muse_auto_approve_enabled.load(Ordering::SeqCst) {
+                break;
+              }
+              let next_target = {
+                let mut q = q_p.lock().unwrap_or_else(|e| e.into_inner());
+                q.pop_front()
+              };
+              let Some((key, proxy_url)) = next_target else {
+                break;
+              };
+              let cookie_header = mgr_p
+                .read_protocol_cookie_header_for_key(&app_p, &key)
+                .await
+                .unwrap_or_default();
+              if cookie_header.trim().is_empty() {
+                continue;
+              }
+              let _ = crate::protocol_muse::poll_and_decide_pending_approvals(
+                proxy_url.as_ref(),
+                &cookie_header,
+                |req| pick_protocol_auto_approve_decision(&ProviderId::muse(), req, Some(&poll_cfg)),
+              )
+              .await;
+            }
+          }));
+        }
+        for h in poll_handles {
+          let _ = h.await;
         }
         tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
       }
@@ -3632,6 +3960,14 @@ impl SessionManager {
         }
       }
 
+      if max_warm == 0 {
+        let before = locked.warm_pool.len();
+        Self::evict_warm_pool_if_needed(app, &mut locked, None, 0);
+        if locked.warm_pool.len() < before {
+          closed_any = true;
+        }
+      }
+
       if idle_reclaim_mins > 0 {
         let idle_ms = (idle_reclaim_mins as u64) * 60_000;
         let mut candidates: Vec<(AccountKey, u64)> = locked
@@ -3649,7 +3985,11 @@ impl SessionManager {
           .map(|(k, entry)| (k.clone(), entry.last_used_ms))
           .collect();
         candidates.sort_by_key(|(_, last_used)| *last_used);
-        let keep_recent = (max_warm / 2).clamp(2, 6).min(locked.warm_pool.len());
+        let keep_recent = if max_warm == 0 {
+          0
+        } else {
+          (max_warm / 2).clamp(1, 6).min(locked.warm_pool.len())
+        };
         for (victim, _) in candidates {
           if locked.warm_pool.len() <= keep_recent {
             break;
@@ -3795,6 +4135,9 @@ impl SessionManager {
     }
     #[cfg(desktop)]
     {
+      if Self::effective_max_warm_views(&locked.store.settings) == 0 {
+        Self::evict_warm_pool_if_needed(app, locked, None, 0);
+      }
       if let Some(main_win) = app.get_window("main") {
         let _ = main_win.set_title(APP_TITLE);
       }

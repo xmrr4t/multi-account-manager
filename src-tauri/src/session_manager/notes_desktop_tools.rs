@@ -3254,8 +3254,9 @@ impl SessionManager {
         Self::snapshot_from_locked(&locked),
         labels,
         suspended_labels,
-        (previous.isolate_same_proxy_keep_alive && !next_isolate)
-          || next_max_warm > previous.max_warm_desktop_views,
+        next_max_warm > 0
+          && ((previous.isolate_same_proxy_keep_alive && !next_isolate)
+            || next_max_warm > previous.max_warm_desktop_views),
         next_muse_auto_approve,
       )
     };

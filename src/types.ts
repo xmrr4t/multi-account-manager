@@ -321,6 +321,25 @@ export interface MuseAutoApproveConfig {
   allowAllPermissions: boolean;
   cooldownMs: number;
   extraDangerKeywords: string;
+  pollConcurrency?: number;
+  sweepConcurrency?: number;
+  sweepIntervalMins?: number;
+}
+
+export interface MuseApprovalSweepStatus {
+  running: boolean;
+  trigger: string;
+  concurrency: number;
+  total: number;
+  checked: number;
+  approved: number;
+  accountsWithApprovals: number;
+  skippedLiveWebview: number;
+  skippedNoCookie: number;
+  failed: number;
+  cancelled: boolean;
+  startedAtMs: number;
+  finishedAtMs?: number | null;
 }
 
 export interface AppSettings {
