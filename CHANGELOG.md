@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.2...v1.8.0) (2026-12-28)
+
+
+### Features
+
+* **chat:** render interactive Muse widget options in direct and group chats ([f2a770a](https://github.com/xmrr4t/multi-account-manager/commit/f2a770a7d54f7693e85e7ab1c63e2ec4c32fe670))
+
 ## [1.7.2](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.1...v1.7.2) (2026-12-28)
 
 
