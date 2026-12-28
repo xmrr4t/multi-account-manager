@@ -2671,7 +2671,9 @@ impl SessionManager {
       }
       let max_fg_wait_ms: u64 = if reset_paint_state { 350 } else { 1000 };
       let mut fg_wait_started: Option<std::time::Instant> = None;
-      for _tick in 0..100 {
+      for tick in 0..100 {
+        #[cfg(windows)]
+        let _ = tick;
         if !alive_flag.load(Ordering::SeqCst)
           || load_gen.load(Ordering::SeqCst) != expected_load_gen
         {
