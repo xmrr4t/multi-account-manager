@@ -3605,6 +3605,16 @@ fn collect_muse_bracket_media_tags(text: &str) -> Vec<MuseMediaCandidate> {
   let bytes = text.as_bytes();
   let mut i = 0usize;
   while i < bytes.len() {
+    if i + 1 < bytes.len() && bytes[i] == b'[' && bytes[i + 1] == b'[' {
+      if let Some(rel_end) = text[i + 2..].find("]]") {
+        let end = i + 2 + rel_end;
+        let inner = &text[i + 2..end];
+        if parse_double_bracket_widget_tag(inner).is_some() {
+          i = end + 2;
+          continue;
+        }
+      }
+    }
     if bytes[i] == b'[' && (i == 0 || bytes[i - 1] != b'!') {
       if let Some(rel_end) = text[i + 1..].find(']') {
         let end = i + 1 + rel_end;
@@ -4079,6 +4089,878 @@ fn collect_plain_daemon_media_paths(text: &str) -> Vec<MuseMediaCandidate> {
   out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MuseWidgetOption {
+  label: String,
+  value: String,
+  description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MuseChoiceWidget {
+  widget_id: String,
+  title: Option<String>,
+  options: Vec<MuseWidgetOption>,
+  explicit_widget: bool,
+}
+
+fn looks_like_muse_widget_id(raw: &str) -> bool {
+  let t = raw.trim();
+  if t.is_empty() || t.len() > 160 || t.chars().any(char::is_whitespace) {
+    return false;
+  }
+  let low = t.to_ascii_lowercase();
+  low.starts_with("widget-")
+    || low.starts_with("widget_")
+    || low.starts_with("hatch_widget:")
+    || low.starts_with("w_")
+    || low.starts_with("wdg_")
+}
+
+fn normalize_muse_widget_id(raw: &str) -> String {
+  let trimmed = raw.trim();
+  let low = trimmed.to_ascii_lowercase();
+  if low.starts_with("hatch_widget:") {
+    trimmed[13..].trim().to_string()
+  } else if low.starts_with("widget:") {
+    trimmed[7..].trim().to_string()
+  } else {
+    trimmed.to_string()
+  }
+}
+
+fn parse_double_bracket_widget_tag(inner: &str) -> Option<String> {
+  let trimmed = inner.trim();
+  if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('[') || trimmed.contains(']') {
+    return None;
+  }
+  let low = trimmed.to_ascii_lowercase();
+  if low.starts_with("hatch_widget:") {
+    let wid = trimmed[13..].trim();
+    if !wid.is_empty() {
+      return Some(wid.to_string());
+    }
+  } else if low.starts_with("widget:") {
+    let wid = trimmed[7..].trim();
+    if !wid.is_empty() {
+      return Some(wid.to_string());
+    }
+  }
+  None
+}
+
+fn collect_muse_widget_tag_ids(text: &str) -> Vec<String> {
+  let mut ids = Vec::new();
+  let bytes = text.as_bytes();
+  let mut i = 0usize;
+  while i + 1 < bytes.len() {
+    if bytes[i] == b'[' && bytes[i + 1] == b'[' {
+      if let Some(rel_end) = text[i + 2..].find("]]") {
+        let end = i + 2 + rel_end;
+        let inner = &text[i + 2..end];
+        if let Some(wid) = parse_double_bracket_widget_tag(inner) {
+          if !ids.iter().any(|existing: &String| existing == &wid) {
+            ids.push(wid);
+          }
+          i = end + 2;
+          continue;
+        }
+      }
+    }
+    if let Some(ch) = text[i..].chars().next() {
+      i += ch.len_utf8();
+    } else {
+      break;
+    }
+  }
+  ids
+}
+
+fn is_approval_option_value(s: &str) -> bool {
+  matches!(
+    s.trim().to_ascii_lowercase().as_str(),
+    "allow"
+      | "allow_once"
+      | "allow_always"
+      | "deny"
+      | "deny_once"
+      | "deny_always"
+      | "approve"
+      | "reject"
+      | "dismiss"
+  )
+}
+
+fn looks_like_opaque_option_id(s: &str) -> bool {
+  let t = s.trim();
+  if t.is_empty() || t.contains(' ') {
+    return false;
+  }
+  let low = t.to_ascii_lowercase();
+  if low.starts_with("opt_")
+    || low.starts_with("option_")
+    || low.starts_with("choice_")
+    || low.starts_with("item_")
+    || low.starts_with("btn_")
+    || low.starts_with("action_")
+    || low.starts_with("widget-")
+    || low.starts_with("id_")
+  {
+    return true;
+  }
+  (t.len() <= 2 && t.bytes().all(|b| b.is_ascii_alphanumeric()))
+    || (t.len() >= 32 && t.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+}
+
+fn is_valid_muse_widget_option_text(s: &str, max_chars: usize) -> bool {
+  let t = s.trim();
+  let count = t.chars().count();
+  if count == 0 || count > max_chars {
+    return false;
+  }
+  if t.starts_with('{') || t.starts_with('[') {
+    return false;
+  }
+  if is_approval_option_value(t) {
+    return false;
+  }
+  if t.starts_with("sandbox://")
+    || t.starts_with("/home/hatch/")
+    || t.starts_with("/fs/raw/")
+    || t.starts_with("/media/raw/")
+    || t.starts_with("http://")
+    || t.starts_with("https://")
+  {
+    return false;
+  }
+  true
+}
+
+fn extract_muse_widget_option(item: &Value) -> Option<MuseWidgetOption> {
+  if let Some(s) = item.as_str() {
+    let clean = s.trim();
+    if is_valid_muse_widget_option_text(clean, 240) {
+      return Some(MuseWidgetOption {
+        label: clean.to_string(),
+        value: clean.to_string(),
+        description: None,
+      });
+    }
+    return None;
+  }
+  let map = item.as_object()?;
+  if map.get("approval_id").is_some()
+    || map.get("approvalId").is_some()
+    || map.get("decision_options").is_some()
+    || map.get("decisionOptions").is_some()
+  {
+    return None;
+  }
+  let label = [
+    "label",
+    "title",
+    "text",
+    "display_text",
+    "displayText",
+    "name",
+    "caption",
+    "prompt",
+    "message",
+    "value",
+  ]
+  .into_iter()
+  .find_map(|k| {
+    map
+      .get(k)
+      .and_then(Value::as_str)
+      .map(str::trim)
+      .filter(|s| is_valid_muse_widget_option_text(s, 240))
+  })?
+  .to_string();
+
+  let nested_send = ["action", "payload", "data"]
+    .into_iter()
+    .filter_map(|k| map.get(k).and_then(Value::as_object))
+    .find_map(|sub| {
+      ["prompt", "message", "reply_text", "replyText", "reply", "text", "content", "value"]
+        .into_iter()
+        .find_map(|sk| {
+          sub
+            .get(sk)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| is_valid_muse_widget_option_text(s, 400) && !looks_like_opaque_option_id(s))
+        })
+    });
+
+  let direct_send = [
+    "prompt",
+    "message",
+    "reply_text",
+    "replyText",
+    "reply",
+    "send_text",
+    "sendText",
+    "submit_text",
+    "submitText",
+    "input_text",
+    "inputText",
+    "command",
+    "text",
+    "value",
+  ]
+  .into_iter()
+  .find_map(|k| {
+    map
+      .get(k)
+      .and_then(Value::as_str)
+      .map(str::trim)
+      .filter(|s| is_valid_muse_widget_option_text(s, 400) && !looks_like_opaque_option_id(s))
+  });
+
+  let value = nested_send
+    .or(direct_send)
+    .map(ToString::to_string)
+    .unwrap_or_else(|| label.clone());
+
+  let description = [
+    "description",
+    "subtitle",
+    "sublabel",
+    "hint",
+    "detail",
+    "secondary_text",
+    "secondaryText",
+  ]
+  .into_iter()
+  .find_map(|k| {
+    map
+      .get(k)
+      .and_then(Value::as_str)
+      .map(str::trim)
+      .filter(|s| !s.is_empty() && s.chars().count() <= 180 && !s.eq_ignore_ascii_case(&label))
+  })
+  .map(ToString::to_string);
+
+  Some(MuseWidgetOption {
+    label,
+    value,
+    description,
+  })
+}
+
+fn extract_muse_widget_options_from_array(arr: &[Value]) -> Vec<MuseWidgetOption> {
+  if arr.is_empty() || arr.len() > 24 {
+    return Vec::new();
+  }
+  let mut out: Vec<MuseWidgetOption> = Vec::new();
+  let mut seen: HashSet<(String, String)> = HashSet::new();
+  for item in arr {
+    if let Some(opt) = extract_muse_widget_option(item) {
+      let key = (opt.label.to_ascii_lowercase(), opt.value.to_ascii_lowercase());
+      if seen.insert(key) {
+        out.push(opt);
+        if out.len() >= 16 {
+          break;
+        }
+      }
+    }
+  }
+  out
+}
+
+fn extract_muse_choice_widget_from_obj(
+  map: &serde_json::Map<String, Value>,
+  parent_id_hint: Option<&str>,
+  explicit_widget_ctx: bool,
+) -> Option<MuseChoiceWidget> {
+  if map.get("approval_id").is_some()
+    || map.get("approvalId").is_some()
+    || map.get("decision_options").is_some()
+    || map.get("decisionOptions").is_some()
+  {
+    return None;
+  }
+  if map
+    .get("role")
+    .and_then(Value::as_str)
+    .is_some_and(|r| r.trim().eq_ignore_ascii_case("user"))
+  {
+    return None;
+  }
+  let type_str = [
+    "widget_type",
+    "widgetType",
+    "component_type",
+    "componentType",
+    "component",
+    "type",
+    "kind",
+    "template",
+    "variant",
+  ]
+  .into_iter()
+  .find_map(|k| map.get(k).and_then(Value::as_str))
+  .map(|s| s.trim().to_ascii_lowercase())
+  .unwrap_or_default();
+
+  if matches!(
+    type_str.as_str(),
+    "approval" | "permission" | "egress_approval" | "image" | "video" | "audio" | "file"
+  ) {
+    return None;
+  }
+
+  let type_is_widget = [
+    "widget",
+    "choice",
+    "option",
+    "select",
+    "quick",
+    "suggest",
+    "prompt",
+    "button",
+    "poll",
+    "picker",
+    "radio",
+    "chip",
+    "card",
+    "followup",
+    "follow_up",
+  ]
+  .iter()
+  .any(|kw| type_str.contains(kw));
+
+  let explicit_id = ["widget_id", "widgetId", "placeholder_id", "placeholderId"]
+    .into_iter()
+    .find_map(|k| map.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+    .map(normalize_muse_widget_id);
+
+  let fallback_id = ["id", "key"]
+    .into_iter()
+    .find_map(|k| map.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+    .filter(|id| explicit_widget_ctx || type_is_widget || looks_like_muse_widget_id(id))
+    .map(normalize_muse_widget_id);
+
+  let widget_id = explicit_id
+    .or(fallback_id)
+    .or_else(|| parent_id_hint.map(normalize_muse_widget_id).filter(|s| !s.is_empty()))
+    .unwrap_or_default();
+
+  let has_widget_identity =
+    explicit_widget_ctx || type_is_widget || looks_like_muse_widget_id(&widget_id);
+
+  let strong_array_keys = [
+    "options",
+    "choices",
+    "suggestions",
+    "quick_replies",
+    "quickReplies",
+    "buttons",
+    "prompts",
+    "replies",
+  ];
+  let generic_array_keys = ["cards", "items", "actions", "values", "entries", "rows"];
+
+  let try_extract_from_map = |m: &serde_json::Map<String, Value>| -> Vec<MuseWidgetOption> {
+    for k in strong_array_keys {
+      if let Some(arr) = m.get(k).and_then(Value::as_array) {
+        let opts = extract_muse_widget_options_from_array(arr);
+        let min_len = if has_widget_identity { 1 } else { 2 };
+        if opts.len() >= min_len {
+          return opts;
+        }
+      }
+    }
+    if has_widget_identity {
+      for k in generic_array_keys {
+        if let Some(arr) = m.get(k).and_then(Value::as_array) {
+          let opts = extract_muse_widget_options_from_array(arr);
+          if opts.len() >= 1 {
+            return opts;
+          }
+        }
+      }
+    }
+    Vec::new()
+  };
+
+  let mut options = try_extract_from_map(map);
+  if options.is_empty() {
+    for wrapper_key in [
+      "data",
+      "props",
+      "config",
+      "spec",
+      "payload",
+      "content",
+      "params",
+      "body",
+      "definition",
+      "schema",
+      "metadata",
+    ] {
+      if let Some(child) = map.get(wrapper_key) {
+        if let Some(sub_map) = child.as_object() {
+          options = try_extract_from_map(sub_map);
+        } else if let Some(s) = child.as_str() {
+          let trimmed = s.trim();
+          if trimmed.starts_with('{') {
+            if let Ok(Value::Object(sub_map)) = serde_json::from_str::<Value>(trimmed) {
+              options = try_extract_from_map(&sub_map);
+            }
+          }
+        }
+        if !options.is_empty() {
+          break;
+        }
+      }
+    }
+  }
+
+  if options.is_empty() {
+    return None;
+  }
+
+  let title = ["title", "question", "header", "heading", "prompt_title", "promptTitle"]
+    .into_iter()
+    .find_map(|k| {
+      map
+        .get(k)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 160)
+    })
+    .filter(|t| !options.iter().any(|o| o.label.eq_ignore_ascii_case(t)))
+    .map(ToString::to_string);
+
+  Some(MuseChoiceWidget {
+    widget_id,
+    title,
+    options,
+    explicit_widget: explicit_widget_ctx || type_is_widget,
+  })
+}
+
+fn extract_child_widget_id_hint(map: &serde_json::Map<String, Value>) -> Option<String> {
+  for k in ["widget_id", "widgetId", "placeholder_id", "placeholderId"] {
+    if let Some(s) = map.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+      return Some(normalize_muse_widget_id(s));
+    }
+  }
+  if let Some(s) = map
+    .get("id")
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|s| looks_like_muse_widget_id(s))
+  {
+    return Some(normalize_muse_widget_id(s));
+  }
+  for sub_key in ["result", "output", "data", "payload", "metadata"] {
+    if let Some(sub) = map.get(sub_key) {
+      let parsed_owned = sub
+        .as_str()
+        .map(str::trim)
+        .filter(|t| t.starts_with('{'))
+        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+      let sub_obj = sub
+        .as_object()
+        .or_else(|| parsed_owned.as_ref().and_then(Value::as_object));
+      if let Some(o) = sub_obj {
+        for k in ["widget_id", "widgetId", "placeholder_id", "placeholderId", "id"] {
+          if let Some(s) = o.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            if k != "id" || looks_like_muse_widget_id(s) {
+              return Some(normalize_muse_widget_id(s));
+            }
+          }
+        }
+      }
+    }
+  }
+  None
+}
+
+fn collect_muse_choice_widgets_recursive(
+  val: &Value,
+  depth: usize,
+  parent_id_hint: Option<&str>,
+  explicit_widget_ctx: bool,
+  out: &mut Vec<MuseChoiceWidget>,
+) {
+  if depth > 12 || out.len() >= 24 {
+    return;
+  }
+  match val {
+    Value::String(s) => {
+      let trimmed = s.trim();
+      if (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+      {
+        if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+          collect_muse_choice_widgets_recursive(
+            &parsed,
+            depth + 1,
+            parent_id_hint,
+            explicit_widget_ctx,
+            out,
+          );
+        }
+      }
+    }
+    Value::Array(arr) => {
+      for item in arr {
+        collect_muse_choice_widgets_recursive(
+          item,
+          depth + 1,
+          parent_id_hint,
+          explicit_widget_ctx,
+          out,
+        );
+      }
+    }
+    Value::Object(map) => {
+      if map
+        .get("role")
+        .and_then(Value::as_str)
+        .is_some_and(|r| r.trim().eq_ignore_ascii_case("user"))
+        || map
+          .get("event")
+          .or_else(|| map.get("event_name"))
+          .and_then(Value::as_str)
+          .is_some_and(|e| e.trim().eq_ignore_ascii_case("message.user"))
+      {
+        return;
+      }
+      if map.get("approval_id").is_some() || map.get("approvalId").is_some() {
+        return;
+      }
+
+      let local_hint = extract_child_widget_id_hint(map);
+      let effective_hint = local_hint.as_deref().or(parent_id_hint);
+      if let Some(widget) =
+        extract_muse_choice_widget_from_obj(map, effective_hint, explicit_widget_ctx)
+      {
+        let dup_idx = out.iter().position(|existing| {
+          (!widget.widget_id.is_empty() && existing.widget_id == widget.widget_id)
+            || existing.options == widget.options
+        });
+        if let Some(idx) = dup_idx {
+          if widget.options.len() > out[idx].options.len()
+            || (out[idx].widget_id.is_empty() && !widget.widget_id.is_empty())
+            || (!out[idx].explicit_widget && widget.explicit_widget)
+          {
+            out[idx] = widget;
+          }
+        } else {
+          out.push(widget);
+        }
+      }
+
+      if let Some(widgets_val) = map.get("widgets") {
+        if let Some(w_map) = widgets_val.as_object() {
+          for (wk, wv) in w_map {
+            let key_hint = normalize_muse_widget_id(wk);
+            let h = if key_hint.is_empty() {
+              effective_hint
+            } else {
+              Some(key_hint.as_str())
+            };
+            collect_muse_choice_widgets_recursive(wv, depth + 1, h, true, out);
+          }
+        } else {
+          collect_muse_choice_widgets_recursive(widgets_val, depth + 1, effective_hint, true, out);
+        }
+      }
+      if let Some(widget_val) = map.get("widget") {
+        collect_muse_choice_widgets_recursive(widget_val, depth + 1, effective_hint, true, out);
+      }
+
+      for (key, child_explicit) in [
+        ("payload", explicit_widget_ctx),
+        ("data", explicit_widget_ctx),
+        ("presentation", true),
+        ("presentations", true),
+        ("placeholders", true),
+        ("ui", true),
+        ("components", true),
+        ("transcript", explicit_widget_ctx),
+        ("messages", explicit_widget_ctx),
+        ("chat_events", explicit_widget_ctx),
+        ("events", explicit_widget_ctx),
+        ("content", explicit_widget_ctx),
+        ("parts", explicit_widget_ctx),
+        ("part", explicit_widget_ctx),
+        ("blocks", explicit_widget_ctx),
+        ("block", explicit_widget_ctx),
+        ("items", explicit_widget_ctx),
+        ("elements", explicit_widget_ctx),
+        ("entries", explicit_widget_ctx),
+        ("message", explicit_widget_ctx),
+        ("delta", explicit_widget_ctx),
+        ("metadata", explicit_widget_ctx),
+        ("props", explicit_widget_ctx),
+        ("config", explicit_widget_ctx),
+        ("spec", explicit_widget_ctx),
+        ("definition", explicit_widget_ctx),
+        ("schema", explicit_widget_ctx),
+        ("body", explicit_widget_ctx),
+        ("tool_call", explicit_widget_ctx),
+        ("tool_calls", explicit_widget_ctx),
+        ("tool_use", explicit_widget_ctx),
+        ("tool_result", explicit_widget_ctx),
+        ("tool_results", explicit_widget_ctx),
+        ("result", explicit_widget_ctx),
+        ("output", explicit_widget_ctx),
+        ("input", explicit_widget_ctx),
+        ("arguments", explicit_widget_ctx),
+        ("args", explicit_widget_ctx),
+        ("cards", explicit_widget_ctx),
+      ] {
+        if let Some(child) = map.get(key) {
+          collect_muse_choice_widgets_recursive(
+            child,
+            depth + 1,
+            effective_hint,
+            child_explicit,
+            out,
+          );
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+fn collect_muse_choice_widgets(val: &Value) -> Vec<MuseChoiceWidget> {
+  let mut out = Vec::new();
+  collect_muse_choice_widgets_recursive(val, 0, None, false, &mut out);
+  out
+}
+
+fn merge_muse_choice_widgets(state: &mut MuseStreamState, found: Vec<MuseChoiceWidget>) {
+  for mut w in found {
+    if w.options.is_empty() {
+      continue;
+    }
+    let key = if w.widget_id.is_empty() {
+      format!("__anon_widget_{}", state.widget_order.len())
+    } else {
+      normalize_muse_widget_id(&w.widget_id)
+    };
+    if let Some(existing_key) = state
+      .widgets
+      .iter()
+      .find(|(_, existing)| existing.options == w.options)
+      .map(|(k, _)| k.clone())
+    {
+      if existing_key.starts_with("__anon_widget_") && !key.starts_with("__anon_widget_") {
+        state.widgets.remove(&existing_key);
+        state.widget_order.retain(|k| k != &existing_key);
+      } else {
+        continue;
+      }
+    }
+    let should_replace = match state.widgets.get(&key) {
+      None => true,
+      Some(existing) => {
+        w.options.len() > existing.options.len()
+          || (w.options.len() == existing.options.len()
+            && ((existing.title.is_none() && w.title.is_some())
+              || (!existing.explicit_widget && w.explicit_widget)))
+      }
+    };
+    if !state.widgets.contains_key(&key) {
+      state.widget_order.push(key.clone());
+    }
+    if should_replace {
+      w.widget_id = key.clone();
+      state.widgets.insert(key, w);
+    }
+  }
+}
+
+fn format_muse_choice_widget_block(widget: &MuseChoiceWidget) -> String {
+  let opts: Vec<Value> = widget
+    .options
+    .iter()
+    .map(|o| {
+      let mut obj = serde_json::Map::new();
+      obj.insert("label".to_string(), Value::String(o.label.clone()));
+      if o.value != o.label {
+        obj.insert("value".to_string(), Value::String(o.value.clone()));
+      }
+      if let Some(ref desc) = o.description {
+        obj.insert("description".to_string(), Value::String(desc.clone()));
+      }
+      Value::Object(obj)
+    })
+    .collect();
+  let mut payload = serde_json::Map::new();
+  if !widget.widget_id.is_empty() && !widget.widget_id.starts_with("__anon_widget_") {
+    payload.insert("widgetId".to_string(), Value::String(widget.widget_id.clone()));
+  }
+  if let Some(ref title) = widget.title {
+    payload.insert("title".to_string(), Value::String(title.clone()));
+  }
+  payload.insert("options".to_string(), Value::Array(opts));
+  let json = Value::Object(payload).to_string();
+  format!("\n\n```mam-widget-options\n{json}\n```\n\n")
+}
+
+fn find_matching_muse_widget_key(
+  wid: &str,
+  widgets: &HashMap<String, MuseChoiceWidget>,
+  widget_order: &[String],
+  used: &HashSet<String>,
+) -> Option<String> {
+  let norm = normalize_muse_widget_id(wid);
+  if widgets.contains_key(&norm) {
+    return Some(norm);
+  }
+  if let Some(stripped) = norm.strip_prefix("widget-") {
+    if widgets.contains_key(stripped) {
+      return Some(stripped.to_string());
+    }
+  } else {
+    let prefixed = format!("widget-{norm}");
+    if widgets.contains_key(&prefixed) {
+      return Some(prefixed);
+    }
+  }
+  for k in widget_order {
+    if !used.contains(k) && widgets.get(k).is_some_and(|w| !w.options.is_empty()) {
+      return Some(k.clone());
+    }
+  }
+  None
+}
+
+fn resolve_muse_widget_placeholders(
+  text: &str,
+  widgets: &HashMap<String, MuseChoiceWidget>,
+  widget_order: &[String],
+  hide_incomplete_tail: bool,
+) -> String {
+  let mut out = String::with_capacity(text.len());
+  let bytes = text.as_bytes();
+  let mut i = 0usize;
+  let mut used: HashSet<String> = HashSet::new();
+  let mut saw_widget_tag = false;
+  while i < bytes.len() {
+    if i + 1 < bytes.len() && bytes[i] == b'[' && bytes[i + 1] == b'[' {
+      if let Some(rel_end) = text[i + 2..].find("]]") {
+        let end = i + 2 + rel_end;
+        let inner = &text[i + 2..end];
+        if let Some(wid) = parse_double_bracket_widget_tag(inner) {
+          saw_widget_tag = true;
+          if let Some(matched_key) =
+            find_matching_muse_widget_key(&wid, widgets, widget_order, &used)
+          {
+            if let Some(w) = widgets.get(&matched_key) {
+              used.insert(matched_key);
+              out.push_str(&format_muse_choice_widget_block(w));
+            }
+          } else if !hide_incomplete_tail {
+            eprintln!("[muse-widget] unresolved widget tag id={wid}");
+          }
+          i = end + 2;
+          continue;
+        }
+      } else if hide_incomplete_tail {
+        let tail_low = text[i + 2..].trim_start().to_ascii_lowercase();
+        if "hatch_widget:".starts_with(&tail_low)
+          || tail_low.starts_with("hatch_widget:")
+          || "widget:".starts_with(&tail_low)
+          || tail_low.starts_with("widget:")
+        {
+          break;
+        }
+      }
+    }
+    if let Some(ch) = text[i..].chars().next() {
+      out.push(ch);
+      i += ch.len_utf8();
+    } else {
+      break;
+    }
+  }
+
+  if !saw_widget_tag {
+    for k in widget_order {
+      if used.contains(k) {
+        continue;
+      }
+      if let Some(w) = widgets.get(k) {
+        if w.explicit_widget && !w.options.is_empty() {
+          out.push_str(&format_muse_choice_widget_block(w));
+          used.insert(k.clone());
+        }
+      }
+    }
+  }
+
+  let mut collapsed = out;
+  while collapsed.contains("\n\n\n") {
+    collapsed = collapsed.replace("\n\n\n", "\n\n");
+  }
+  collapsed.trim().to_string()
+}
+
+fn format_muse_stream_preview_text(state: &MuseStreamState) -> String {
+  resolve_muse_widget_placeholders(&state.reply_text, &state.widgets, &state.widget_order, true)
+}
+
+pub(crate) fn format_mam_widget_options_plain_text(raw: &str) -> String {
+  let mut out = String::with_capacity(raw.len());
+  let mut rest = raw;
+  while let Some(start) = rest.find("```mam-widget-options") {
+    out.push_str(&rest[..start]);
+    let after_fence = &rest[start + "```mam-widget-options".len()..];
+    if let Some(nl_idx) = after_fence.find('\n') {
+      let body_start = &after_fence[nl_idx + 1..];
+      if let Some(close_idx) = body_start.find("```") {
+        let json_str = body_start[..close_idx].trim();
+        if let Ok(val) = serde_json::from_str::<Value>(json_str) {
+          let mut lines = Vec::new();
+          if let Some(title) = val
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+          {
+            lines.push(title.to_string());
+          }
+          if let Some(arr) = val.get("options").and_then(Value::as_array) {
+            for item in arr {
+              if let Some(label) = item
+                .get("label")
+                .or_else(|| item.get("value"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+              {
+                lines.push(format!("- {label}"));
+              }
+            }
+          }
+          if !lines.is_empty() {
+            if !out.is_empty() && !out.ends_with('\n') {
+              out.push('\n');
+            }
+            out.push_str(&lines.join("\n"));
+          }
+        }
+        rest = &body_start[close_idx + 3..];
+        continue;
+      }
+    }
+    out.push_str("```mam-widget-options");
+    rest = after_fence;
+  }
+  out.push_str(rest);
+  strip_muse_sandbox_markdown_placeholders(&out)
+}
+
 fn should_strip_bracket_media_tag(inner: &str) -> bool {
   if inner.contains('\n') || inner.contains('[') {
     return false;
@@ -4115,6 +4997,16 @@ fn strip_muse_sandbox_markdown_placeholders(text: &str) -> String {
               continue;
             }
           }
+        }
+      }
+    }
+    if i + 1 < bytes.len() && bytes[i] == b'[' && bytes[i + 1] == b'[' {
+      if let Some(rel_end) = text[i + 2..].find("]]") {
+        let end = i + 2 + rel_end;
+        let inner = &text[i + 2..end];
+        if parse_double_bracket_widget_tag(inner).is_some() {
+          i = end + 2;
+          continue;
         }
       }
     }
@@ -4865,6 +5757,12 @@ async fn try_recover_muse_reply_from_history(
           state.reply_text.len()
         );
       }
+      for entry in &entries {
+        let found_widgets = collect_muse_choice_widgets(entry);
+        if !found_widgets.is_empty() {
+          merge_muse_choice_widgets(state, found_widgets);
+        }
+      }
       let hist_cands = extract_muse_media_from_entries(&entries);
       if !hist_cands.is_empty() {
         resolve_muse_media_candidates(conn, proxy_url, cookie_header, hist_cands, state).await;
@@ -4934,6 +5832,38 @@ async fn finalize_muse_reply_media(
       if !hist_cands.is_empty() {
         resolve_muse_media_candidates(conn, proxy_url, cookie_header, hist_cands, state).await;
       }
+      let turn_widget_entries =
+        if !state.sent_node_id.trim().is_empty() || !state.seen_message_ids.is_empty() {
+          muse_history_turn(&val, &state.sent_node_id, Some(&state.seen_message_ids))
+        } else {
+          muse_studio_latest_history_turn(&val)
+        };
+      for entry in &turn_widget_entries {
+        let found_widgets = collect_muse_choice_widgets(entry);
+        if !found_widgets.is_empty() {
+          merge_muse_choice_widgets(state, found_widgets);
+        }
+      }
+      let referenced_widget_ids = collect_muse_widget_tag_ids(&state.reply_text);
+      if referenced_widget_ids.iter().any(|wid| {
+        let norm = normalize_muse_widget_id(wid);
+        !state.widgets.contains_key(&norm)
+      }) {
+        let matched: Vec<MuseChoiceWidget> = collect_muse_choice_widgets(&val)
+          .into_iter()
+          .filter(|w| {
+            let wn = normalize_muse_widget_id(&w.widget_id);
+            !wn.is_empty()
+              && referenced_widget_ids.iter().any(|rid| {
+                let rn = normalize_muse_widget_id(rid);
+                wn == rn || wn == rn.strip_prefix("widget-").unwrap_or(&rn)
+              })
+          })
+          .collect();
+        if !matched.is_empty() {
+          merge_muse_choice_widgets(state, matched);
+        }
+      }
       eprintln!(
         "[muse-media] /chat/history fallback candidates={} resolved_media={}",
         cand_count,
@@ -4947,6 +5877,12 @@ async fn finalize_muse_reply_media(
       eprintln!("[muse-media] /chat/history fallback err: {}", err);
     }
   }
+  state.reply_text = resolve_muse_widget_placeholders(
+    &state.reply_text,
+    &state.widgets,
+    &state.widget_order,
+    false,
+  );
   state.reply_text = strip_muse_sandbox_markdown_placeholders(&state.reply_text);
 }
 
@@ -4955,6 +5891,8 @@ struct MuseStreamState {
   media: Vec<GroupMediaAttachment>,
   seen_media_keys: HashSet<String>,
   captured_candidates: Vec<MuseMediaCandidate>,
+  widgets: HashMap<String, MuseChoiceWidget>,
+  widget_order: Vec<String>,
   studio_no_thumb: bool,
   expected_media_kind: Option<String>,
   sent_node_id: String,
@@ -5153,7 +6091,10 @@ fn append_muse_bubble_text(
   }
   state.last_text_at = Instant::now();
   if let Some(ref tx) = progress_tx {
-    let _ = tx.send(state.reply_text.clone());
+    let preview = format_muse_stream_preview_text(state);
+    if !preview.is_empty() {
+      let _ = tx.send(preview);
+    }
     state.last_emit_at = Instant::now();
     state.last_emit_len = state.reply_text.len();
   }
@@ -5435,7 +6376,10 @@ async fn process_muse_event_line(
             && (state.reply_text.len().saturating_sub(state.last_emit_len) >= 8
               || state.last_emit_at.elapsed() >= Duration::from_millis(40))
           {
-            let _ = tx.send(state.reply_text.clone());
+            let preview = format_muse_stream_preview_text(state);
+            if !preview.is_empty() {
+              let _ = tx.send(preview);
+            }
             state.last_emit_at = Instant::now();
             state.last_emit_len = state.reply_text.len();
           }
@@ -5667,6 +6611,11 @@ async fn process_muse_event_line(
         state.settle_deadline = None;
         return None;
       }
+      let found_widgets = collect_muse_choice_widgets(&ev);
+      if !found_widgets.is_empty() {
+        eprintln!("[muse-widget] delta.message_done widgets={}", found_widgets.len());
+        merge_muse_choice_widgets(state, found_widgets);
+      }
 
       let mut extra_links: Vec<String> = Vec::new();
       if let Some(ref msgs) = msgs_slice_owned {
@@ -5746,7 +6695,10 @@ async fn process_muse_event_line(
       if appended {
         state.last_text_at = Instant::now();
         if let Some(ref tx) = progress_tx {
-          let _ = tx.send(state.reply_text.clone());
+          let preview = format_muse_stream_preview_text(state);
+          if !preview.is_empty() {
+            let _ = tx.send(preview);
+          }
           state.last_emit_at = Instant::now();
           state.last_emit_len = state.reply_text.len();
         }
@@ -5855,6 +6807,11 @@ async fn process_muse_event_line(
       if is_subagent {
         state.settle_deadline = None;
         return None;
+      }
+      let found_widgets = collect_muse_choice_widgets(&ev);
+      if !found_widgets.is_empty() {
+        eprintln!("[muse-widget] message.assistant widgets={}", found_widgets.len());
+        merge_muse_choice_widgets(state, found_widgets);
       }
       let msg_id_owned = muse_event_message_id(&ev, payload).map(ToString::to_string);
       if let Some(txt) = ev
@@ -5965,6 +6922,21 @@ async fn process_muse_event_line(
         if !extra_cands.is_empty() {
           eprintln!("[muse-media] event={} candidates={}", ev_name, extra_cands.len());
           resolve_muse_media_candidates(conn, proxy_url, cookie_header, extra_cands, state).await;
+        }
+        if !is_subagent {
+          let extra_widgets = collect_muse_choice_widgets(&ev);
+          if !extra_widgets.is_empty() {
+            eprintln!("[muse-widget] event={} widgets={}", ev_name, extra_widgets.len());
+            merge_muse_choice_widgets(state, extra_widgets);
+            if let Some(ref tx) = progress_tx {
+              let preview = format_muse_stream_preview_text(state);
+              if !preview.is_empty() {
+                let _ = tx.send(preview);
+                state.last_emit_at = Instant::now();
+                state.last_emit_len = state.reply_text.len();
+              }
+            }
+          }
         }
       }
       let embedded_ap = extract_embedded_muse_approval(&ev, payload, ignored_approval_ids);
@@ -6246,6 +7218,8 @@ async fn stream_muse_reply_core_ext(
     media: Vec::new(),
     seen_media_keys: HashSet::new(),
     captured_candidates: Vec::new(),
+    widgets: HashMap::new(),
+    widget_order: Vec::new(),
     studio_no_thumb,
     expected_media_kind: expected_media_kind
       .map(str::trim)
@@ -6406,8 +7380,9 @@ async fn stream_muse_reply_core_ext(
       last_reply_hist_poll_at = Instant::now();
       if try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await {
         if let Some(ref tx) = progress_tx {
-          if !state.reply_text.trim().is_empty() {
-            let _ = tx.send(state.reply_text.clone());
+          let preview = format_muse_stream_preview_text(&state);
+          if !preview.is_empty() {
+            let _ = tx.send(preview);
             state.last_emit_at = Instant::now();
             state.last_emit_len = state.reply_text.len();
           }
@@ -7478,8 +8453,27 @@ pub async fn send_side_chat_prompt_with_title(
           .filter(|s| !s.is_empty())
           .map(ToString::to_string);
         if let Some(text) = reply_text {
+          let mut widget_map: HashMap<String, MuseChoiceWidget> = HashMap::new();
+          let mut widget_order: Vec<String> = Vec::new();
+          for mut w in collect_muse_choice_widgets(ev) {
+            if w.options.is_empty() {
+              continue;
+            }
+            let key = if w.widget_id.is_empty() {
+              format!("__anon_widget_{}", widget_order.len())
+            } else {
+              normalize_muse_widget_id(&w.widget_id)
+            };
+            if !widget_map.contains_key(&key) {
+              widget_order.push(key.clone());
+            }
+            w.widget_id = key.clone();
+            widget_map.insert(key, w);
+          }
+          let resolved = resolve_muse_widget_placeholders(&text, &widget_map, &widget_order, false);
+          let cleaned = strip_muse_sandbox_markdown_placeholders(&resolved);
           return ProtocolOutcome::Ok(ProtocolReply {
-            text,
+            text: cleaned,
             media: Vec::new(),
             thread_url: None,
             remote_message_id: msg_id.map(ToString::to_string),
@@ -8182,6 +9176,8 @@ pub async fn sync_session_reply_or_approval(
     media: Vec::new(),
     seen_media_keys: HashSet::new(),
     captured_candidates: Vec::new(),
+    widgets: HashMap::new(),
+    widget_order: Vec::new(),
     studio_no_thumb: false,
     expected_media_kind: None,
     sent_node_id: String::new(),
@@ -8212,6 +9208,29 @@ pub async fn sync_session_reply_or_approval(
     saw_unmatched_approval_signal: false,
     post_deny_resume: false,
   };
+  for entry in &turn_entries {
+    let found_widgets = collect_muse_choice_widgets(entry);
+    if !found_widgets.is_empty() {
+      merge_muse_choice_widgets(&mut state, found_widgets);
+    }
+  }
+  let referenced_sync_ids = collect_muse_widget_tag_ids(&state.reply_text);
+  if referenced_sync_ids.iter().any(|wid| !state.widgets.contains_key(&normalize_muse_widget_id(wid))) {
+    let matched: Vec<MuseChoiceWidget> = collect_muse_choice_widgets(&hist_val)
+      .into_iter()
+      .filter(|w| {
+        let wn = normalize_muse_widget_id(&w.widget_id);
+        !wn.is_empty()
+          && referenced_sync_ids.iter().any(|rid| {
+            let rn = normalize_muse_widget_id(rid);
+            wn == rn || wn == rn.strip_prefix("widget-").unwrap_or(&rn)
+          })
+      })
+      .collect();
+    if !matched.is_empty() {
+      merge_muse_choice_widgets(&mut state, matched);
+    }
+  }
   if !cands.is_empty() {
     resolve_muse_media_candidates(&mut conn, proxy_url, cookie_header, cands, &mut state).await;
   }
@@ -9526,6 +10545,8 @@ mod tests {
       media: Vec::new(),
       seen_media_keys: HashSet::new(),
       captured_candidates: Vec::new(),
+      widgets: HashMap::new(),
+      widget_order: Vec::new(),
       studio_no_thumb: false,
       expected_media_kind: None,
       sent_node_id: "n1".to_string(),
@@ -9623,6 +10644,8 @@ mod tests {
       media: Vec::new(),
       seen_media_keys: HashSet::new(),
       captured_candidates: Vec::new(),
+      widgets: HashMap::new(),
+      widget_order: Vec::new(),
       studio_no_thumb: false,
       expected_media_kind: None,
       sent_node_id: "n2".to_string(),
@@ -9957,6 +10980,73 @@ mod tests {
     assert_eq!(
       extract_muse_reply_text_from_entries(&matched),
       "Berikut hasil analisis penjualan Q4."
+    );
+  }
+
+  #[test]
+  fn muse_choice_widget_extraction_resolution_and_plain_text() {
+    let ev = serde_json::json!({
+      "event": "delta.message_done",
+      "payload": {
+        "display_text": "Siap! Mau adegan yang mana? Atau tulis ide lain yang kamu mau.\n\n[[hatch_widget:widget-d35b934f-f9b3-4a17-9dfe-fa222ef7fadb]]",
+        "widgets": [
+          {
+            "widget_id": "widget-d35b934f-f9b3-4a17-9dfe-fa222ef7fadb",
+            "type": "quick_replies",
+            "options": [
+              { "id": "opt_1", "label": "Kucing oren main bola benang", "value": "opt_1" },
+              { "label": "Kucing menari mengikuti musik" },
+              "Anak kucing tidur lalu terbangun lucu"
+            ]
+          }
+        ]
+      }
+    });
+    let found = collect_muse_choice_widgets(&ev);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].widget_id, "widget-d35b934f-f9b3-4a17-9dfe-fa222ef7fadb");
+    assert_eq!(found[0].options.len(), 3);
+    assert_eq!(found[0].options[0].label, "Kucing oren main bola benang");
+    assert_eq!(found[0].options[0].value, "Kucing oren main bola benang");
+
+    let mut map = HashMap::new();
+    let order = vec![found[0].widget_id.clone()];
+    map.insert(found[0].widget_id.clone(), found[0].clone());
+    let resolved = resolve_muse_widget_placeholders(
+      "Siap! Mau adegan yang mana?\n\n[[hatch_widget:widget-d35b934f-f9b3-4a17-9dfe-fa222ef7fadb]]",
+      &map,
+      &order,
+      false,
+    );
+    assert!(resolved.contains("```mam-widget-options"));
+    assert!(resolved.contains("Kucing oren main bola benang"));
+    assert!(!resolved.contains("[[hatch_widget:"));
+
+    let plain = format_mam_widget_options_plain_text(&resolved);
+    assert!(plain.contains("Siap! Mau adegan yang mana?"));
+    assert!(plain.contains("- Kucing oren main bola benang"));
+    assert!(plain.contains("- Anak kucing tidur lalu terbangun lucu"));
+    assert!(!plain.contains("mam-widget-options"));
+
+    // Approval objects must never be extracted as choice widgets
+    let approval_ev = serde_json::json!({
+      "approval_id": "ap-123",
+      "decision_options": [
+        { "label": "Allow once", "decision": "allow_once" },
+        { "label": "Deny", "decision": "deny" }
+      ]
+    });
+    assert!(collect_muse_choice_widgets(&approval_ev).is_empty());
+
+    // Unresolved widget tags and incomplete streaming tails must be stripped cleanly
+    assert_eq!(
+      strip_muse_sandbox_markdown_placeholders("Halo\n\n[[hatch_widget:widget-missing]]"),
+      "Halo"
+    );
+    let empty_map = HashMap::new();
+    assert_eq!(
+      resolve_muse_widget_placeholders("Halo\n\n[[hatch_widget:wid", &empty_map, &[], true),
+      "Halo"
     );
   }
 }

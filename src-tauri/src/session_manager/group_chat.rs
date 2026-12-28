@@ -3836,7 +3836,8 @@ impl SessionManager {
   }
 
   pub(super) fn sanitize_history_assistant_text_with_limit(raw: &str, max_chars: usize) -> Option<String> {
-    let mut s = raw.trim();
+    let normalized = crate::protocol_muse::format_mam_widget_options_plain_text(raw);
+    let mut s = normalized.trim();
     if s.is_empty() {
       return None;
     }

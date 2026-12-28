@@ -3848,6 +3848,58 @@ let imeComposing = false;
 let lastCompositionEndMs = 0;
 let pendingRenderAfterComposition = false;
 let pendingFullRenderAfterBlur = false;
+let pointerDownActive = false;
+let pointerDownSafetyTimer: number | null = null;
+let pendingRenderAfterPointerUp = false;
+let pendingPointerFlushTimer: number | null = null;
+let activeNavSwitchCmd: "switch_account" | "select_group_chat" | "select_provider" | null = null;
+
+function flushDeferredPointerRender(): void {
+  pendingPointerFlushTimer = null;
+  if (pointerDownActive || imeComposing) return;
+  if (!pendingRenderAfterPointerUp && !pendingFullRenderAfterBlur) return;
+  if (
+    pendingFullRenderAfterBlur &&
+    !pendingRenderAfterPointerUp &&
+    document.activeElement?.id === "group-chat-input"
+  ) {
+    return;
+  }
+  pendingRenderAfterPointerUp = false;
+  pendingFullRenderAfterBlur = false;
+  saveScrollPosition();
+  render();
+  restoreScrollPosition();
+}
+
+function markPointerDown(): void {
+  pointerDownActive = true;
+  if (pointerDownSafetyTimer !== null) {
+    window.clearTimeout(pointerDownSafetyTimer);
+  }
+  pointerDownSafetyTimer = window.setTimeout(() => {
+    pointerDownSafetyTimer = null;
+    if (pointerDownActive) {
+      markPointerReleased();
+    }
+  }, 1200);
+}
+
+function markPointerReleased(): void {
+  if (pointerDownSafetyTimer !== null) {
+    window.clearTimeout(pointerDownSafetyTimer);
+    pointerDownSafetyTimer = null;
+  }
+  if (!pointerDownActive) return;
+  pointerDownActive = false;
+  if (pendingRenderAfterPointerUp || pendingFullRenderAfterBlur) {
+    if (pendingPointerFlushTimer !== null) {
+      window.clearTimeout(pendingPointerFlushTimer);
+    }
+    // Run in the next macrotask so mouseup + click handlers execute on the intact DOM first.
+    pendingPointerFlushTimer = window.setTimeout(flushDeferredPointerRender, 0);
+  }
+}
 
 function isImeComposingKeyEvent(ev: KeyboardEvent): boolean {
   return (
@@ -5150,9 +5202,10 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const lastMsg = g.messages[g.messages.length - 1];
     const latestGroupTs = latestMessageTimestamp(g.messages);
     const lastTs = latestGroupTs || (lastMsg?.createdAtMs ?? g.createdAtMs);
+    const lastMsgPlain = lastMsg ? formatMessageContentPlainText(lastMsg.content) : "";
     const rawPreview = lastMsg
-      ? lastMsg.content.trim()
-        ? `${lastMsg.senderName || (lastMsg.role === "user" ? t("Me") : "AI")}: ${lastMsg.content.trim()}`
+      ? lastMsgPlain
+        ? `${lastMsg.senderName || (lastMsg.role === "user" ? t("Me") : "AI")}: ${lastMsgPlain}`
         : lastMsg.media && lastMsg.media.length > 0
           ? t("{0}: [Attachment: {1}]", lastMsg.senderName || "AI", lastMsg.media.length)
           : t("Collaborating with {0}", g.members.length)
@@ -6405,6 +6458,10 @@ function isMobilePlatform(platform: ManagerSnapshot["platform"] | undefined): bo
 
 function syncViewModeFromSnapshot(state: ManagerSnapshot | null): void {
   if (!state) return;
+  if (activeNavSwitchCmd === "switch_account" && optimisticSwitching) {
+    viewMode = "provider";
+    return;
+  }
   if (state.activeGroupId) {
     viewMode = "groups";
   } else if (state.activeAccount || state.switchingAccount) {
@@ -7900,11 +7957,15 @@ async function callCommand(
   const isGroupSendCmd = cmd === "send_group_message";
   if (isNavCmd) {
     const myGen = ++navSwitchGen;
+    activeNavSwitchCmd = cmd as "switch_account" | "select_group_chat" | "select_provider";
     saveScrollPosition();
     if (optimisticTarget) {
       optimisticSwitching = optimisticTarget;
       if (snapshot) {
-        snapshot = { ...snapshot, activeAccount: null };
+        snapshot =
+          cmd === "switch_account"
+            ? { ...snapshot, activeAccount: null, activeGroupId: null }
+            : { ...snapshot, activeAccount: null };
       }
       render();
       restoreScrollPosition();
@@ -7912,6 +7973,7 @@ async function callCommand(
     try {
       const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
       if (myGen !== navSwitchGen) return true;
+      activeNavSwitchCmd = null;
       if (acceptSnapshot(nextSnap)) {
         syncViewModeFromSnapshot(snapshot!);
       }
@@ -7923,6 +7985,7 @@ async function callCommand(
       return false;
     } finally {
       if (myGen === navSwitchGen) {
+        activeNavSwitchCmd = null;
         optimisticSwitching = null;
         render();
         restoreScrollPosition();
@@ -12631,15 +12694,16 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     const lastMsg = g.messages[g.messages.length - 1];
     const latestGroupTs = latestMessageTimestamp(g.messages);
     const lastSenderName = lastMsg ? resolveGroupMessageSenderName(state, lastMsg) : "";
+    const lastMsgPlain = lastMsg ? formatMessageContentPlainText(lastMsg.content) : "";
     const preview = lastMsg
       ? lastMsg.status === "needs_auth"
         ? t("[Needs approval] {0}", lastSenderName)
         : lastMsg.role === "user"
-          ? t("Me: {0}", lastMsg.content)
+          ? t("Me: {0}", lastMsgPlain)
           : lastMsg.status === "queued"
             ? t("{0}: Waiting to reply…", lastSenderName)
-            : lastMsg.content
-              ? `${lastMsg.senderName ? `${lastSenderName}: ` : ""}${lastMsg.content}`
+            : lastMsgPlain
+              ? `${lastMsg.senderName ? `${lastSenderName}: ` : ""}${lastMsgPlain}`
               : lastMsg.media && lastMsg.media.length > 0
                 ? t("{0}: [Attachment: {1}]", lastSenderName, lastMsg.media.length)
                 : t("{0} is replying…", lastSenderName)
@@ -12710,10 +12774,11 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     } else if (presence.state === "limited" && !lastMsg) {
       preview = t("At limit{0}", presence.resetText ? ` · ${presence.resetText}` : "");
     } else if (lastMsg) {
+      const lastDirectPlain = formatMessageContentPlainText(lastMsg.content);
       preview =
         lastMsg.role === "user"
-          ? t("Me: {0}", lastMsg.content)
-          : lastMsg.content.trim() ||
+          ? t("Me: {0}", lastDirectPlain)
+          : lastDirectPlain ||
             (lastMsg.media && lastMsg.media.length > 0
               ? t("[Attachment: {0}]", lastMsg.media.length)
               : lastMsg.status === "error"
@@ -13528,6 +13593,226 @@ function stripNoteActionBlocksForDisplay(text: string): string {
     .trim();
 }
 
+interface ChatWidgetOptionItem {
+  label: string;
+  value: string;
+  description?: string;
+}
+
+interface ChatWidgetOptionGroup {
+  widgetId?: string;
+  title?: string;
+  options: ChatWidgetOptionItem[];
+}
+
+interface ParsedChatWidgetContent {
+  displayText: string;
+  widgetGroups: ChatWidgetOptionGroup[];
+  hadUnresolvedWidgetTag: boolean;
+}
+
+function extractChatWidgetOptions(raw: string): ParsedChatWidgetContent {
+  const widgetGroups: ChatWidgetOptionGroup[] = [];
+  let hadUnresolvedWidgetTag = false;
+  let text = (raw ?? "").replace(/\r\n/g, "\n");
+
+  text = text.replace(/```mam-widget-options[ \t]*\n([\s\S]*?)```/gi, (_full, body: string) => {
+    const trimmed = body.trim();
+    if (!trimmed) return "";
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        widgetId?: unknown;
+        title?: unknown;
+        options?: unknown;
+      };
+      const rawOptions = Array.isArray(parsed?.options) ? parsed.options : [];
+      const options: ChatWidgetOptionItem[] = [];
+      const seen = new Set<string>();
+      for (const item of rawOptions) {
+        if (typeof item === "string") {
+          const clean = item.trim();
+          if (clean && !seen.has(clean.toLowerCase())) {
+            seen.add(clean.toLowerCase());
+            options.push({ label: clean, value: clean });
+          }
+          continue;
+        }
+        if (item && typeof item === "object") {
+          const obj = item as { label?: unknown; value?: unknown; description?: unknown };
+          const label = typeof obj.label === "string" ? obj.label.trim() : "";
+          const value = typeof obj.value === "string" && obj.value.trim() ? obj.value.trim() : label;
+          const description =
+            typeof obj.description === "string" && obj.description.trim()
+              ? obj.description.trim()
+              : undefined;
+          const finalLabel = label || value;
+          if (finalLabel && !seen.has(`${finalLabel.toLowerCase()}::${value.toLowerCase()}`)) {
+            seen.add(`${finalLabel.toLowerCase()}::${value.toLowerCase()}`);
+            options.push({ label: finalLabel, value: value || finalLabel, description });
+          }
+        }
+      }
+      if (options.length > 0) {
+        widgetGroups.push({
+          widgetId: typeof parsed.widgetId === "string" && parsed.widgetId.trim() ? parsed.widgetId.trim() : undefined,
+          title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : undefined,
+          options,
+        });
+      }
+    } catch {
+      // Ignore malformed widget block rather than leaking raw JSON
+    }
+    return "";
+  });
+
+  text = text.replace(/\[\[\s*(?:hatch_widget|widget):[^\]\n]+\]\]/gi, () => {
+    hadUnresolvedWidgetTag = true;
+    return "";
+  });
+
+  // Hide partial trailing [[hatch_widget: tag during live streaming
+  text = text.replace(/\[\[\s*(?:hatch_widget|widget):[^\]\n]*$/i, "");
+
+  const displayText = text.replace(/\n{3,}/g, "\n\n").trim();
+  return { displayText, widgetGroups, hadUnresolvedWidgetTag };
+}
+
+function formatMessageContentPlainText(raw: string): string {
+  const parsed = extractChatWidgetOptions(raw);
+  const parts: string[] = [];
+  if (parsed.displayText) {
+    parts.push(parsed.displayText);
+  }
+  for (const group of parsed.widgetGroups) {
+    const lines: string[] = [];
+    if (group.title) lines.push(group.title);
+    for (const opt of group.options) {
+      lines.push(`- ${opt.label}`);
+    }
+    if (lines.length > 0) {
+      parts.push(lines.join("\n"));
+    }
+  }
+  return parts.join("\n\n").trim();
+}
+
+function collectSelectedWidgetValues(
+  messages: GroupChatMessage[],
+  msgIndex: number,
+  msgId: string
+): Set<string> {
+  const selected = new Set<string>();
+  for (let i = msgIndex + 1; i < messages.length; i++) {
+    const next = messages[i];
+    if (next.role !== "user") continue;
+    const isDirectReply = next.replyToId === msgId || i === msgIndex + 1;
+    if (isDirectReply && next.content.trim()) {
+      selected.add(next.content.trim().toLowerCase());
+    }
+  }
+  return selected;
+}
+
+function renderChatWidgetOptionsHtml(
+  scope: "group" | "direct",
+  msg: GroupChatMessage,
+  widgetGroups: ChatWidgetOptionGroup[],
+  hadUnresolvedWidgetTag: boolean,
+  busy: boolean,
+  selectedValues: Set<string>,
+  canSync: boolean,
+  isSyncing: boolean
+): string {
+  if (widgetGroups.length > 0) {
+    return widgetGroups
+      .map((group) => {
+        const groupLabel = group.title || t("Suggested options");
+        return `
+          <div class="chat-widget-options" role="group" aria-label="${escapeHtml(groupLabel)}">
+            ${group.title ? `<div class="chat-widget-options-title">${escapeHtml(group.title)}</div>` : ""}
+            ${group.options
+              .map((opt) => {
+                const isSelected =
+                  selectedValues.has(opt.value.trim().toLowerCase()) ||
+                  selectedValues.has(opt.label.trim().toLowerCase());
+                return `
+                  <button
+                    class="chat-widget-option-btn ${isSelected ? "is-selected" : ""}"
+                    type="button"
+                    data-widget-option-scope="${scope}"
+                    data-widget-option-msg-id="${escapeHtml(msg.id)}"
+                    data-widget-option-value="${escapeHtml(opt.value)}"
+                    ${busy ? "disabled" : ""}
+                  >
+                    <span class="chat-widget-option-main">
+                      <span class="chat-widget-option-label">${escapeHtml(opt.label)}</span>
+                      ${opt.description ? `<span class="chat-widget-option-desc">${escapeHtml(opt.description)}</span>` : ""}
+                    </span>
+                    <span class="chat-widget-option-arrow" aria-hidden="true">${isSelected ? "✓" : "→"}</span>
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        `;
+      })
+      .join("");
+  }
+  if (hadUnresolvedWidgetTag && msg.status === "done") {
+    if (scope === "group" && canSync) {
+      return `
+        <div class="chat-widget-fallback">
+          <span class="chat-widget-fallback-text">${tHtml("Interactive options from Muse")}</span>
+          <button class="mini-btn primary-text" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? tHtml("Syncing…") : tHtml("Sync options")}</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="chat-widget-fallback">
+        <span class="chat-widget-fallback-text">${tHtml("Interactive options available in WebView")}</span>
+      </div>
+    `;
+  }
+  return "";
+}
+
+async function sendGroupWidgetOptionReply(
+  state: ManagerSnapshot,
+  msgId: string,
+  optionValue: string
+): Promise<void> {
+  const gid = state.activeGroupId;
+  const cleanValue = optionValue.trim();
+  if (!gid || !cleanValue || groupSending) return;
+  const activeGroup = state.groupChats.find((g) => g.id === gid);
+  const msg = activeGroup?.messages.find((m) => m.id === msgId);
+  if (!activeGroup || !msg) return;
+  const senderMember =
+    msg.sender && activeGroup.members.some((m) => sameAccountKey(m, msg.sender!))
+      ? msg.sender
+      : null;
+  groupSending = true;
+  forceChatScrollBottomKeys.add(`group:${gid}`);
+  render();
+  restoreScrollPosition();
+  try {
+    await callCommand("send_group_message", {
+      groupId: gid,
+      content: cleanValue,
+      targetMembers: senderMember ? [senderMember] : null,
+      autoChannels: null,
+      replyToId: msg.id,
+      templateId: null,
+    });
+  } catch (err) {
+    if (snapshot) snapshot.notice = String(err);
+  } finally {
+    groupSending = false;
+    render();
+    restoreScrollPosition();
+  }
+}
+
 function renderAiNoteActionsHtml(
   state: ManagerSnapshot,
   scope: "direct" | "group",
@@ -13690,7 +13975,8 @@ function renderHistory({ owner, before, history }: ReturnType<typeof chatPage>):
   return button + history.map((message) => {
     const name = message.role === "user" ? t("Me") : message.senderName;
     const role = message.role === "user" ? "user" : "assistant";
-    const content = message.noteActions?.length ? stripNoteActionBlocksForDisplay(message.content) : message.content;
+    const rawContent = message.noteActions?.length ? stripNoteActionBlocksForDisplay(message.content) : message.content;
+    const content = formatMessageContentPlainText(rawContent);
     return `<div class="group-msg ${role}" data-msg-id="${escapeHtml(message.id)}">
       <div class="group-msg-col">
         <div class="group-msg-head">${escapeHtml(name)} · ${escapeHtml(formatChatDividerTime(message.createdAtMs))}</div>
@@ -13824,9 +14110,22 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               const mediaItems = msg.media ?? [];
               const mediaHtml = renderMessageMediaHtml(mediaItems);
               const hasNoteActions = (msg.noteActions?.length ?? 0) > 0;
-              const displayDirectContent = hasNoteActions
+              const strippedDirectContent = hasNoteActions
                 ? stripNoteActionBlocksForDisplay(msg.content)
                 : msg.content;
+              const parsedDirectWidgets = extractChatWidgetOptions(strippedDirectContent);
+              const displayDirectContent = parsedDirectWidgets.displayText;
+              const msgIdxInDirect = allMessages.findIndex((m) => m.id === msg.id);
+              const directWidgetHtml = renderChatWidgetOptionsHtml(
+                "direct",
+                msg,
+                parsedDirectWidgets.widgetGroups,
+                parsedDirectWidgets.hadUnresolvedWidgetTag,
+                cueDirectSending || hasBusyMsg,
+                msgIdxInDirect >= 0 ? collectSelectedWidgetValues(allMessages, msgIdxInDirect, msg.id) : new Set(),
+                false,
+                false
+              );
               const noteActionsHtml = renderAiNoteActionsHtml(
                 state,
                 "direct",
@@ -13834,8 +14133,8 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                 msg
               );
               const bodyContent =
-                displayDirectContent.trim() || mediaHtml
-                  ? `${displayDirectContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayDirectContent, [])}</div>` : ""}${mediaHtml}`
+                displayDirectContent.trim() || mediaHtml || directWidgetHtml
+                  ? `${displayDirectContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayDirectContent, [])}</div>` : ""}${directWidgetHtml}${mediaHtml}`
                   : hasNoteActions
                     ? ""
                     : msg.status === "sending"
@@ -15778,7 +16077,7 @@ function renderGroupMessagesHtml(
                       quotedRefMsg.role === "user"
                         ? t("Me")
                         : resolveGroupMessageSenderName(state, quotedRefMsg);
-                    const qSnippet = quotedRefMsg.content.replace(/\s+/g, " ").trim().slice(0, 120);
+                    const qSnippet = formatMessageContentPlainText(quotedRefMsg.content).replace(/\s+/g, " ").trim().slice(0, 120);
                     return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}: </span>${escapeHtml(qSnippet)}</div>`;
                   })()
                 : "";
@@ -15861,9 +16160,30 @@ function renderGroupMessagesHtml(
             const mediaHtml = renderMessageMediaHtml(mediaItems);
 
             const hasNoteActions = (msg.noteActions?.length ?? 0) > 0;
-            const displayGroupContent = hasNoteActions
+            const strippedGroupContent = hasNoteActions
               ? stripNoteActionBlocksForDisplay(msg.content)
               : msg.content;
+            const parsedGroupWidgets = extractChatWidgetOptions(strippedGroupContent);
+            const displayGroupContent = parsedGroupWidgets.displayText;
+            const canSyncReply = Boolean(
+              senderKey &&
+                !meta?.isExternal &&
+                !isRunning(msg) && msg.status !== "waiting_approval" &&
+                (isDot ? msg.task?.dotReceipt && unconfirmed
+                  : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
+            );
+            const isSyncing = syncingMsgIds.has(msg.id);
+            const msgIdxInGroup = activeGroup.messages.findIndex((m) => m.id === msg.id);
+            const groupWidgetHtml = renderChatWidgetOptionsHtml(
+              "group",
+              msg,
+              parsedGroupWidgets.widgetGroups,
+              parsedGroupWidgets.hadUnresolvedWidgetTag,
+              groupSending,
+              msgIdxInGroup >= 0 ? collectSelectedWidgetValues(activeGroup.messages, msgIdxInGroup, msg.id) : new Set(),
+              canSyncReply,
+              isSyncing
+            );
             const noteActionsHtml = renderAiNoteActionsHtml(
               state,
               "group",
@@ -15871,8 +16191,8 @@ function renderGroupMessagesHtml(
               msg
             );
             const bodyContent =
-              displayGroupContent.trim() || mediaHtml
-                ? `${displayGroupContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayGroupContent, memberAliases)}</div>` : ""}${mediaHtml}`
+              displayGroupContent.trim() || mediaHtml || groupWidgetHtml
+                ? `${displayGroupContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayGroupContent, memberAliases)}</div>` : ""}${groupWidgetHtml}${mediaHtml}`
                 : hasNoteActions
                   ? ""
                   : msg.status === "queued"
@@ -15882,15 +16202,6 @@ function renderGroupMessagesHtml(
                       : msg.status === "streaming"
                         ? `<div class="group-msg-pending">${tHtml("Writing a reply…")}</div>`
                         : "";
-
-            const canSyncReply = Boolean(
-              senderKey &&
-                !meta?.isExternal &&
-                !isRunning(msg) && msg.status !== "waiting_approval" &&
-                (isDot ? msg.task?.dotReceipt && unconfirmed
-                  : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
-            );
-            const isSyncing = syncingMsgIds.has(msg.id);
             const syncBtnHtml = canSyncReply
               ? `<button class="group-pin-icon-btn ${isSyncing ? "is-spinning" : ""}" data-sync-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Sync latest reply without resending")}" aria-label="${tHtml("Sync latest reply")}" type="button" ${isSyncing ? "disabled" : ""}>${ICON_REFRESH}</button>`
               : "";
@@ -16538,6 +16849,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
+  pendingRenderAfterPointerUp = false;
+  pendingFullRenderAfterBlur = false;
+  if (pendingPointerFlushTimer !== null) {
+    window.clearTimeout(pendingPointerFlushTimer);
+    pendingPointerFlushTimer = null;
+  }
   document.documentElement.dataset.platform = snapshot.platform;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
@@ -16985,6 +17302,37 @@ function bindGroupLiveStatusEvents(): void {
   });
 }
 
+async function jumpToProviderAccount(pid: string, rawUuid: string): Promise<void> {
+  const liveState = snapshot;
+  if (!liveState || modal.kind !== "none") return;
+  pendingRenderAfterPointerUp = false;
+  pendingFullRenderAfterBlur = false;
+  if (pendingPointerFlushTimer !== null) {
+    window.clearTimeout(pendingPointerFlushTimer);
+    pendingPointerFlushTimer = null;
+  }
+  const uuid = pid === "cue" ? parseCueRoleUuid(rawUuid).baseUuid : rawUuid;
+  clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+  directTopicsOpen = false;
+  viewMode = "provider";
+  const alreadyWarm = liveState.warmAccounts.some(
+    (k) => k.providerId === pid && k.uuid === uuid
+  );
+  const ok = await callCommand(
+    "switch_account",
+    { providerId: pid, uuid },
+    alreadyWarm ? null : { providerId: pid, uuid }
+  );
+  if (ok && isMobilePlatform(liveState.platform)) {
+    const refreshed = snapshot?.accounts.find(
+      (a) => a.providerId === pid && a.uuid === uuid
+    );
+    if (usesNativeDirectStage(refreshed)) {
+      await setModal({ kind: "cue-auth", providerId: pid as ProviderId, uuid });
+    }
+  }
+}
+
 function bindGroupMessageRegionEvents(
   state: ManagerSnapshot,
   scopeRoot: ParentNode
@@ -17208,6 +17556,14 @@ function bindGroupMessageRegionEvents(
     });
   });
 
+  scopeRoot.querySelectorAll<HTMLButtonElement>('[data-widget-option-scope="group"]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.widgetOptionMsgId ?? "";
+      const val = btn.dataset.widgetOptionValue ?? "";
+      void sendGroupWidgetOptionReply(state, mid, val);
+    });
+  });
+
   scopeRoot.querySelectorAll<HTMLButtonElement>("[data-resend-group-msg-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const gid = state.activeGroupId;
@@ -17270,7 +17626,7 @@ function bindGroupMessageRegionEvents(
         : undefined;
       const msg = activeGroup?.messages.find((m) => m.id === mid);
       if (msg?.content) {
-        void copyTextWithFlash(msg.content, null);
+        void copyTextWithFlash(formatMessageContentPlainText(msg.content) || msg.content, null);
       }
     });
   });
@@ -17285,15 +17641,15 @@ function bindGroupMessageRegionEvents(
       if (!activeGroup || !msg?.content?.trim()) return;
       const senderName =
         msg.role === "user" ? t("Me") : resolveGroupMessageSenderName(state, msg);
-      const firstLine = msg.content
-        .trim()
+      const plainNote = formatMessageContentPlainText(msg.content) || msg.content.trim();
+      const firstLine = plainNote
         .split(/\r?\n/)[0]
         .replace(/^#+\s*/, "")
         .slice(0, 36);
       const saved = await callCommand("upsert_note", {
         id: null,
         title: firstLine || `${activeGroup.name} · ${senderName}`,
-        content: msg.content.trim(),
+        content: plainNote,
         tags: [activeGroup.name],
         pinned: false,
         sourceLabel: `${activeGroup.name} · ${senderName}`,
@@ -17315,29 +17671,11 @@ function bindGroupMessageRegionEvents(
   });
 
   scopeRoot.querySelectorAll<HTMLElement>("[data-jump-provider]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "none") return;
+    btn.addEventListener("click", () => {
       const pid = btn.dataset.jumpProvider;
       const rawUuid = btn.dataset.jumpUuid;
       if (!pid || !rawUuid) return;
-      const uuid = pid === "cue" ? parseCueRoleUuid(rawUuid).baseUuid : rawUuid;
-      viewMode = "provider";
-      const alreadyWarm = state.warmAccounts.some(
-        (k) => k.providerId === pid && k.uuid === uuid
-      );
-      const ok = await callCommand(
-        "switch_account",
-        { providerId: pid, uuid },
-        alreadyWarm ? null : { providerId: pid, uuid }
-      );
-      if (ok && isMobilePlatform(state.platform)) {
-        const refreshed = snapshot?.accounts.find(
-          (a) => a.providerId === pid && a.uuid === uuid
-        );
-        if (usesNativeDirectStage(refreshed)) {
-          await setModal({ kind: "cue-auth", providerId: pid as ProviderId, uuid });
-        }
-      }
+      void jumpToProviderAccount(pid, rawUuid);
     });
   });
 
@@ -19247,6 +19585,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     );
   });
 
+  document.querySelectorAll<HTMLButtonElement>('[data-widget-option-scope="group"]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.widgetOptionMsgId ?? "";
+      const val = btn.dataset.widgetOptionValue ?? "";
+      void sendGroupWidgetOptionReply(state, mid, val);
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-resend-group-msg-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const gid = state.activeGroupId;
@@ -19316,7 +19662,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         : undefined;
       const msg = activeGroup?.messages.find((m) => m.id === mid);
       if (msg?.content) {
-        void copyTextWithFlash(msg.content, null);
+        void copyTextWithFlash(formatMessageContentPlainText(msg.content) || msg.content, null);
       }
     });
   });
@@ -19331,15 +19677,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!activeGroup || !msg?.content?.trim()) return;
       const senderName =
         msg.role === "user" ? t("Me") : resolveGroupMessageSenderName(state, msg);
-      const firstLine = msg.content
-        .trim()
+      const plainNote = formatMessageContentPlainText(msg.content) || msg.content.trim();
+      const firstLine = plainNote
         .split(/\r?\n/)[0]
         .replace(/^#+\s*/, "")
         .slice(0, 36);
       const saved = await callCommand("upsert_note", {
         id: null,
         title: firstLine || `${activeGroup.name} · ${senderName}`,
-        content: msg.content.trim(),
+        content: plainNote,
         tags: [activeGroup.name],
         pinned: false,
         sourceLabel: `${activeGroup.name} · ${senderName}`,
@@ -19517,29 +19863,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelectorAll<HTMLElement>("[data-jump-provider]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "none") return;
+    btn.addEventListener("click", () => {
       const pid = btn.dataset.jumpProvider;
       const rawUuid = btn.dataset.jumpUuid;
       if (!pid || !rawUuid) return;
-      const uuid = pid === "cue" ? parseCueRoleUuid(rawUuid).baseUuid : rawUuid;
-      viewMode = "provider";
-      const alreadyWarm = state.warmAccounts.some(
-        (k) => k.providerId === pid && k.uuid === uuid
-      );
-      const ok = await callCommand(
-        "switch_account",
-        { providerId: pid, uuid },
-        alreadyWarm ? null : { providerId: pid, uuid }
-      );
-      if (ok && isMobilePlatform(state.platform)) {
-        const refreshed = snapshot?.accounts.find(
-          (a) => a.providerId === pid && a.uuid === uuid
-        );
-        if (usesNativeDirectStage(refreshed)) {
-          await setModal({ kind: "cue-auth", providerId: pid as ProviderId, uuid });
-        }
-      }
+      void jumpToProviderAccount(pid, rawUuid);
     });
   });
 
@@ -20394,12 +20722,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   groupInputEl?.addEventListener("blur", () => {
     if (pendingFullRenderAfterBlur) {
+      if (pointerDownActive) {
+        pendingRenderAfterPointerUp = true;
+        return;
+      }
       pendingFullRenderAfterBlur = false;
-      requestAnimationFrame(() => {
-        if (!imeComposing && document.activeElement?.id !== "group-chat-input") {
+      window.setTimeout(() => {
+        if (
+          !imeComposing &&
+          !pointerDownActive &&
+          document.activeElement?.id !== "group-chat-input"
+        ) {
+          saveScrollPosition();
           render();
+          restoreScrollPosition();
         }
-      });
+      }, 0);
     }
   });
 
@@ -22925,7 +23263,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         );
         const msg = chat?.messages.find((m) => m.id === mid);
         if (msg?.content) {
-          void copyTextWithFlash(msg.content, btn);
+          void copyTextWithFlash(formatMessageContentPlainText(msg.content) || msg.content, btn);
+        }
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-widget-option-scope="direct"]').forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const value = (btn.dataset.widgetOptionValue ?? "").trim();
+        if (!value || cueDirectSending) return;
+        const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
+        cueDirectSending = true;
+        cueStageError = "";
+        forceChatScrollBottomKeys.add(directScrollKey);
+        rerenderPreservingScroll();
+        try {
+          snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+            providerId: activeDirectPid,
+            uuid: activeCueUuid,
+            content: value,
+          });
+          forceChatScrollBottomKeys.add(directScrollKey);
+        } catch (err) {
+          cueStageError = String(err);
+        } finally {
+          cueDirectSending = false;
+          rerenderPreservingScroll();
         }
       });
     });
@@ -22937,8 +23299,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         );
         const msg = chat?.messages.find((m) => m.id === mid);
         if (!msg?.content?.trim()) return;
-        const firstLine = msg.content
-          .trim()
+        const plainNote = formatMessageContentPlainText(msg.content) || msg.content.trim();
+        const firstLine = plainNote
           .split(/\r?\n/)[0]
           .replace(/^#+\s*/, "")
           .slice(0, 36);
@@ -22946,7 +23308,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           snapshot = await invoke<ManagerSnapshot>("upsert_note", {
             id: null,
             title: firstLine || activeDirectTarget.displayName,
-            content: msg.content.trim(),
+            content: plainNote,
             tags: [activeDirectPid],
             pinned: false,
             sourceLabel: activeDirectTarget.displayName,
@@ -28458,6 +28820,19 @@ function renderFatalBootstrapError(error: unknown): void {
 async function bootstrap(): Promise<void> {
   try {
   document.addEventListener(
+    "pointerdown",
+    (ev) => {
+      if (ev.isPrimary !== false && ev.button === 0) {
+        markPointerDown();
+      }
+    },
+    true
+  );
+  document.addEventListener("pointerup", markPointerReleased, true);
+  document.addEventListener("pointercancel", markPointerReleased, true);
+  document.addEventListener("dragend", markPointerReleased, true);
+  window.addEventListener("blur", markPointerReleased);
+  document.addEventListener(
     "compositionstart",
     () => {
       imeComposing = true;
@@ -28470,7 +28845,15 @@ async function bootstrap(): Promise<void> {
     lastCompositionEndMs = Date.now();
     if (pendingRenderAfterComposition) {
       pendingRenderAfterComposition = false;
-      queueMicrotask(() => render());
+      if (pointerDownActive) {
+        pendingRenderAfterPointerUp = true;
+        return;
+      }
+      window.setTimeout(() => {
+        if (!pointerDownActive && !imeComposing) {
+          render();
+        }
+      }, 0);
     }
   };
   document.addEventListener("compositionend", finishComposition, true);
@@ -28517,13 +28900,21 @@ async function bootstrap(): Promise<void> {
     const container = document.querySelector<HTMLElement>(`.group-messages[data-chat-scroll-key="${CSS.escape(key)}"]`);
     if (!container) return;
     const body = container.querySelector<HTMLElement>(`.group-msg[data-msg-id="${CSS.escape(id)}"] .group-msg-text`);
-    if (!body || (group ? groupSearchQuery : directSearchQuery)) {
+    const parsedStreamWidgets = extractChatWidgetOptions(content);
+    if (pointerDownActive) {
+      pendingRenderAfterPointerUp = true;
+      return;
+    }
+    if (!body || parsedStreamWidgets.widgetGroups.length > 0 || (group ? groupSearchQuery : directSearchQuery)) {
       if (imeComposing) pendingRenderAfterComposition = true;
       else rerenderPreservingScroll();
       return;
     }
     const atBottom = chatScrollStates[key]?.atBottom ?? true;
-    body.innerHTML = renderMessageTextWithMentions(content, group ? computeGroupMemberAliasesForRender(snapshot, group) : []);
+    body.innerHTML = renderMessageTextWithMentions(
+      parsedStreamWidgets.displayText,
+      group ? computeGroupMemberAliasesForRender(snapshot, group) : []
+    );
     if (atBottom) setChatScrollTopProgrammatically(container, container.scrollHeight, true);
       }, { target: "manager" }),
       3000,
@@ -28544,23 +28935,41 @@ async function bootstrap(): Promise<void> {
         pendingRenderAfterComposition = false;
       }
     }
+    const clearOptimisticSwitchingIfSettled = (): void => {
+      if (!snapshot) return;
+      if (
+        activeNavSwitchCmd === "switch_account" &&
+        optimisticSwitching &&
+        (!snapshot.activeAccount || !sameAccountKey(snapshot.activeAccount, optimisticSwitching))
+      ) {
+        return;
+      }
+      if (snapshot.activeAccount || !snapshot.switchingAccount) {
+        optimisticSwitching = null;
+      }
+    };
     if (shouldDeferStateChangedWhileModalOpen(prevSnapshot, nextSnapshot)) {
       if (acceptSnapshot(nextSnapshot)) {
         syncViewModeFromSnapshot(snapshot!);
-        if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
-          optimisticSwitching = null;
-        }
+        clearOptimisticSwitchingIfSettled();
       }
       return;
     }
     if (imeComposing) {
       if (acceptSnapshot(nextSnapshot)) {
         syncViewModeFromSnapshot(snapshot!);
-        if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
-          optimisticSwitching = null;
-        }
+        clearOptimisticSwitchingIfSettled();
       }
       pendingRenderAfterComposition = true;
+      return;
+    }
+    if (pointerDownActive) {
+      if (acceptSnapshot(nextSnapshot)) {
+        syncAndroidDocumentZoom(clampUiZoomPercent(snapshot!.settings.uiZoomPercent));
+        syncViewModeFromSnapshot(snapshot!);
+        clearOptimisticSwitchingIfSettled();
+      }
+      pendingRenderAfterPointerUp = true;
       return;
     }
     if (
@@ -28590,9 +28999,7 @@ async function bootstrap(): Promise<void> {
         saveScrollPosition();
         acceptSnapshot(nextSnapshot);
         syncViewModeFromSnapshot(snapshot!);
-        if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
-          optimisticSwitching = null;
-        }
+        clearOptimisticSwitchingIfSettled();
         const memberAliases = computeGroupMemberAliasesForRender(snapshot!, nextGroup);
         msgContainer.innerHTML = renderGroupMessagesHtml(snapshot!, nextGroup, memberAliases);
         bindGroupMessageRegionEvents(snapshot!, msgContainer);
@@ -28621,9 +29028,7 @@ async function bootstrap(): Promise<void> {
         acceptSnapshot(nextSnapshot);
         syncAndroidDocumentZoom(clampUiZoomPercent(snapshot!.settings.uiZoomPercent));
         syncViewModeFromSnapshot(snapshot!);
-        if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
-          optimisticSwitching = null;
-        }
+        clearOptimisticSwitchingIfSettled();
         patchDesktopUnreadBadgesInDom(snapshot!);
         return;
       }
@@ -28632,9 +29037,7 @@ async function bootstrap(): Promise<void> {
     acceptSnapshot(nextSnapshot);
     syncAndroidDocumentZoom(clampUiZoomPercent(snapshot!.settings.uiZoomPercent));
     syncViewModeFromSnapshot(snapshot!);
-    if (snapshot!.activeAccount || !snapshot!.switchingAccount) {
-      optimisticSwitching = null;
-    }
+    clearOptimisticSwitchingIfSettled();
     if (!hasDoneInitialActiveScroll && !pendingScrollToAccount) {
       const restoredKey = snapshot!.activeAccount ?? snapshot!.switchingAccount;
       if (restoredKey) {

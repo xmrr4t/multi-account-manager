@@ -1876,4 +1876,8 @@ export const indonesian: Readonly<Record<string, string>> = {
   "No group chats yet": "Belum ada obrolan grup",
   "Combine multiple AI accounts in one conversation": "Gabungkan beberapa akun AI dalam satu obrolan",
   "Jump to {0}'s reply": "Lompat ke balasan {0}",
+  "Suggested options": "Pilihan saran",
+  "Interactive options from Muse": "Pilihan interaktif dari Muse",
+  "Interactive options available in WebView": "Pilihan interaktif tersedia di WebView",
+  "Sync options": "Sinkronkan pilihan",
 };
