@@ -235,6 +235,7 @@ impl SessionManager {
                 &key,
                 proxy_url.as_ref(),
                 &cookie_header,
+                timezone.as_deref(),
                 prompt,
                 attachments,
                 progress_tx.clone(),
