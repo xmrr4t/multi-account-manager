@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.8.0...v1.9.0) (2026-12-28)
+
+
+### Features
+
+* **muse:** add full-fleet approval sweep, configurable concurrency, and 0-view background mode ([7674ee6](https://github.com/xmrr4t/multi-account-manager/commit/7674ee61fcbae050ca1e7dba88b58fb092d90692))
+
 ## [1.8.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.2...v1.8.0) (2026-12-28)
 
 
