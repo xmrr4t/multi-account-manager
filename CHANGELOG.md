@@ -1,27 +1,34 @@
 # Changelog
 
-## [1.8.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.2...v1.8.0) (2026-12-28)
+## [v1.9.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.8.0...v1.9.0) (2026-12-28)
+
+
+### Features
+
+* **muse:** add full-fleet approval sweep, configurable concurrency, and 0-view background mode ([7674ee6](https://github.com/xmrr4t/multi-account-manager/commit/7674ee61fcbae050ca1e7dba88b58fb092d90692))
+
+## [v1.8.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.2...v1.8.0) (2026-12-28)
 
 
 ### Features
 
 * **chat:** render interactive Muse widget options in direct and group chats ([f2a770a](https://github.com/xmrr4t/multi-account-manager/commit/f2a770a7d54f7693e85e7ab1c63e2ec4c32fe670))
 
-## [1.7.2](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.1...v1.7.2) (2026-12-28)
+## [v1.7.2](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.1...v1.7.2) (2026-12-28)
 
 
 ### Bug Fixes
 
 * **webview:** restore tick binding for non-Windows builds ([73e7ab8](https://github.com/xmrr4t/multi-account-manager/commit/73e7ab86b24ff9a22b4e5874553e1dc2f36b5df5))
 
-## [1.7.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.0...v1.7.1) (2026-12-28)
+## [v1.7.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.0...v1.7.1) (2026-12-28)
 
 
 ### Bug Fixes
 
 * **muse:** pass missing timezone arg in bridges_im and silence warning ([981f5f3](https://github.com/xmrr4t/multi-account-manager/commit/981f5f39ac60753148f6b445f047739fff4f3a68))
 
-## [1.7.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.6.0...v1.7.0) (2026-12-27)
+## [v1.7.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.6.0...v1.7.0) (2026-12-27)
 
 
 ### Features
