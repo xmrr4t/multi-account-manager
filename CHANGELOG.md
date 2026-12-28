@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.7.0...v1.7.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **muse:** pass missing timezone arg in bridges_im and silence warning ([981f5f3](https://github.com/xmrr4t/multi-account-manager/commit/981f5f39ac60753148f6b445f047739fff4f3a68))
+
 ## [1.7.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.6.0...v1.7.0) (2026-12-27)
 
 
