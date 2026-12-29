@@ -9441,7 +9441,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
       <div class="setting-field">
         <div class="setting-field-head">
-          <label class="modal-desc" for="modal-muse-sweep-concurrency-input">${tHtml("Full-Fleet Sweep Concurrency (accounts)")}</label>
+          <label class="modal-desc" for="modal-muse-sweep-concurrency-input">${tHtml("Bulk Approval Scan Concurrency (accounts)")}</label>
         </div>
         <input id="modal-muse-sweep-concurrency-input" class="modal-input" type="number" min="1" max="30" step="1" value="${escapeHtml(String(modal.museAutoApproveSweepConcurrency))}" ${saving ? "disabled" : ""} />
         <div class="preset-chips">
@@ -9452,11 +9452,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             )
             .join("")}
         </div>
-        <div class="modal-hint">${tHtml("Number of Muse accounts scanned in parallel during manual or scheduled full-fleet sweeps (1–30, default 10). Safe sweet spot for 1,000+ accounts: 10–16.")}</div>
+        <div class="modal-hint">${tHtml("Number of Muse accounts checked in parallel during manual or scheduled approval scans (1–30, default 10). Recommended for 1,000+ accounts: 10–16.")}</div>
       </div>
       <div class="setting-field">
         <div class="setting-field-head">
-          <label class="modal-desc" for="modal-muse-sweep-interval-input">${tHtml("Scheduled Auto-Sweep Interval (minutes)")}</label>
+          <label class="modal-desc" for="modal-muse-sweep-interval-input">${tHtml("Scheduled Approval Scan Interval (minutes)")}</label>
         </div>
         <input id="modal-muse-sweep-interval-input" class="modal-input" type="number" min="0" max="1440" step="1" value="${escapeHtml(String(modal.museAutoApproveSweepIntervalMins))}" ${saving ? "disabled" : ""} />
         <div class="preset-chips">
@@ -9467,17 +9467,17 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             )
             .join("")}
         </div>
-        <div class="modal-hint">${tHtml("Automatically scans all signed-in idle Muse accounts for pending approvals on this interval while respecting safety blocklists and skipping active Desktop WebViews. Set to 0 to disable.")}</div>
+        <div class="modal-hint">${tHtml("Automatically scans and auto-approves pending prompts across all signed-in Muse accounts on this interval when Auto-Approve is enabled (respects blocklists and skips active Desktop WebViews). Set to 0 to disable.")}</div>
       </div>
       <div class="setting-field muse-sweep-panel">
         <div class="setting-field-head">
-          <span class="modal-desc">${tHtml("On-Demand Full-Fleet Scan")}</span>
+          <span class="modal-desc">${tHtml("Manual Approval Scan")}</span>
         </div>
         <div class="muse-sweep-actions">
           <button id="modal-muse-sweep-start-btn" class="btn primary" type="button" ${saving || museApprovalSweepStatus?.running ? "disabled" : ""}>${museApprovalSweepStatus?.running ? tHtml("Scanning…") : tHtml("Scan & Auto-Approve All Muse")}</button>
           <button id="modal-muse-sweep-stop-btn" class="btn danger-outline" type="button" ${museApprovalSweepStatus?.running ? "" : "hidden disabled"}>${tHtml("Stop Scan")}</button>
         </div>
-        <div class="modal-hint">${tHtml("Scans all signed-in Muse accounts (including 1,000+ idle accounts not in an active chat) for pending Waiting Approval prompts. Uses the strategy, blocklist, and sweep concurrency above, and skips active Desktop WebViews.")}</div>
+        <div class="modal-hint">${tHtml("Scans all signed-in Muse accounts (including 1,000+ idle accounts not in an active chat) for pending Waiting Approval prompts. Uses the strategy, blocklist, and scan concurrency above, and skips active Desktop WebViews.")}</div>
         <div id="muse-sweep-live-slot" aria-live="polite">${renderMuseApprovalSweepProgressHtml(museApprovalSweepStatus)}</div>
       </div>
     `;
