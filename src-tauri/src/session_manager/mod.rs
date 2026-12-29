@@ -72,6 +72,7 @@ pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
 mod group_execution;
 mod media_cache;
+mod muse_auto_login;
 mod notes_desktop_tools;
 mod webview_lifecycle;
 
@@ -1298,6 +1299,8 @@ pub struct SessionManager {
   muse_sweep_status: Arc<std::sync::Mutex<MuseApprovalSweepStatus>>,
   muse_sweep_cancel: Arc<AtomicBool>,
   muse_last_scheduled_sweep_ms: AtomicU64,
+  muse_auto_login_status: Arc<std::sync::Mutex<crate::storage::MuseAutoLoginStatus>>,
+  muse_auto_login_cancel: Arc<AtomicBool>,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1507,6 +1510,10 @@ impl SessionManager {
       muse_sweep_status: Arc::new(std::sync::Mutex::new(MuseApprovalSweepStatus::default())),
       muse_sweep_cancel: Arc::new(AtomicBool::new(false)),
       muse_last_scheduled_sweep_ms: AtomicU64::new(now_ms()),
+      muse_auto_login_status: Arc::new(std::sync::Mutex::new(
+        crate::storage::MuseAutoLoginStatus::default(),
+      )),
+      muse_auto_login_cancel: Arc::new(AtomicBool::new(false)),
       inner: Mutex::new(InnerState {
         storage: loaded.storage,
         app_data_dir,

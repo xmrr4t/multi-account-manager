@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-najam-mail-config"
+description = "Enables the save_najam_mail_config command without any pre-configured scope."
+commands.allow = ["save_najam_mail_config"]
+
+[[permission]]
+identifier = "deny-save-najam-mail-config"
+description = "Denies the save_najam_mail_config command without any pre-configured scope."
+commands.deny = ["save_najam_mail_config"]

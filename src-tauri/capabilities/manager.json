@@ -181,6 +181,11 @@
     "allow-submit-diagnostic-report",
     "allow-get-muse-approval-sweep-status",
     "allow-start-muse-approval-sweep",
-    "allow-stop-muse-approval-sweep"
+    "allow-stop-muse-approval-sweep",
+    "allow-test-najam-mail-connection",
+    "allow-save-najam-mail-config",
+    "allow-get-muse-auto-login-status",
+    "allow-start-muse-auto-login",
+    "allow-stop-muse-auto-login"
   ]
 }

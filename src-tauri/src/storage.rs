@@ -823,6 +823,153 @@ pub fn normalize_muse_auto_approve_config(mut cfg: MuseAutoApproveConfig) -> Mus
   cfg
 }
 
+pub const DEFAULT_NAJAM_MAIL_BASE_URL: &str = "https://mail.najam.web.id";
+pub const DEFAULT_MUSE_AUTO_LOGIN_CONCURRENCY: u8 = 2;
+pub const MIN_MUSE_AUTO_LOGIN_CONCURRENCY: u8 = 1;
+pub const MAX_MUSE_AUTO_LOGIN_CONCURRENCY: u8 = 5;
+
+fn default_najam_mail_base_url() -> String {
+  DEFAULT_NAJAM_MAIL_BASE_URL.to_string()
+}
+
+fn default_muse_auto_login_concurrency() -> u8 {
+  DEFAULT_MUSE_AUTO_LOGIN_CONCURRENCY
+}
+
+pub fn normalize_muse_auto_login_concurrency(raw: u8) -> u8 {
+  if raw == 0 {
+    DEFAULT_MUSE_AUTO_LOGIN_CONCURRENCY
+  } else {
+    raw.clamp(MIN_MUSE_AUTO_LOGIN_CONCURRENCY, MAX_MUSE_AUTO_LOGIN_CONCURRENCY)
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NajamMailConfig {
+  #[serde(default = "default_najam_mail_base_url")]
+  pub base_url: String,
+  #[serde(default)]
+  pub api_key: String,
+  #[serde(default = "default_muse_auto_login_concurrency")]
+  pub default_concurrency: u8,
+}
+
+impl Default for NajamMailConfig {
+  fn default() -> Self {
+    Self {
+      base_url: default_najam_mail_base_url(),
+      api_key: String::new(),
+      default_concurrency: default_muse_auto_login_concurrency(),
+    }
+  }
+}
+
+pub fn normalize_najam_mail_config(mut cfg: NajamMailConfig) -> NajamMailConfig {
+  let trimmed_url = cfg.base_url.trim().trim_end_matches('/');
+  cfg.base_url = if trimmed_url.is_empty() {
+    default_najam_mail_base_url()
+  } else {
+    trimmed_url.chars().take(256).collect()
+  };
+  cfg.api_key = cfg.api_key.trim().chars().take(256).collect();
+  cfg.default_concurrency = normalize_muse_auto_login_concurrency(cfg.default_concurrency);
+  cfg
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NajamMailTestResult {
+  pub ok: bool,
+  pub base_url: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub inbox_count: Option<usize>,
+  pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseAutoLoginEmailItem {
+  pub email: String,
+  #[serde(default)]
+  pub alias: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseAutoLoginRequest {
+  pub items: Vec<MuseAutoLoginEmailItem>,
+  #[serde(default)]
+  pub base_url: Option<String>,
+  #[serde(default)]
+  pub api_key: Option<String>,
+  #[serde(default)]
+  pub concurrency: Option<u8>,
+  #[serde(default = "default_true")]
+  pub skip_existing: bool,
+  #[serde(default)]
+  pub proxy_url: Option<String>,
+  #[serde(default)]
+  pub timezone: Option<String>,
+  #[serde(default)]
+  pub proxy_pool_id: Option<String>,
+  #[serde(default)]
+  pub proxy_pool_node_id: Option<String>,
+  #[serde(default)]
+  pub proxy_via_relay: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MuseAutoLoginStage {
+  #[default]
+  Queued,
+  CreatingAccount,
+  OpeningLogin,
+  EnteringEmail,
+  WaitingOtp,
+  SubmittingOtp,
+  Verifying,
+  Succeeded,
+  NeedsManual,
+  Failed,
+  Skipped,
+  Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseAutoLoginItemStatus {
+  pub index: usize,
+  pub email: String,
+  pub alias: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub uuid: Option<String>,
+  pub stage: MuseAutoLoginStage,
+  #[serde(default)]
+  pub message: String,
+  pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseAutoLoginStatus {
+  pub running: bool,
+  pub cancelled: bool,
+  pub concurrency: u8,
+  pub total: usize,
+  pub completed: usize,
+  pub succeeded: usize,
+  pub needs_manual: usize,
+  pub failed: usize,
+  pub skipped: usize,
+  pub started_at_ms: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub finished_at_ms: Option<u64>,
+  #[serde(default)]
+  pub items: Vec<MuseAutoLoginItemStatus>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -842,6 +989,8 @@ pub struct AppSettings {
   pub auto_approve: bool,
   #[serde(default)]
   pub muse_auto_approve: MuseAutoApproveConfig,
+  #[serde(default)]
+  pub najam_mail: NajamMailConfig,
   #[serde(default)]
   pub isolate_same_proxy_keep_alive: bool,
   #[serde(default = "default_max_warm_desktop_views")]
@@ -909,6 +1058,7 @@ impl Default for AppSettings {
       download_directory: None,
       auto_approve: false,
       muse_auto_approve: MuseAutoApproveConfig::default(),
+      najam_mail: NajamMailConfig::default(),
       isolate_same_proxy_keep_alive: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       max_group_members: default_max_group_members(),

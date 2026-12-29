@@ -6341,3 +6341,321 @@ pub(super) fn build_insert_text_at_cursor_js(text: &str) -> String {
     .replace("__INSERT_TEXT__", &text_json)
 }
 
+#[cfg(desktop)]
+pub(super) fn build_muse_auto_login_step_js(
+  email: &str,
+  otp: Option<&str>,
+  email_submitted: bool,
+  otp_submitted: bool,
+) -> String {
+  let payload = serde_json::json!({
+    "email": email,
+    "otp": otp.unwrap_or(""),
+    "emailSubmitted": email_submitted,
+    "otpSubmitted": otp_submitted,
+  });
+  let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+  MUSE_AUTO_LOGIN_STEP_JS.replace("__MUSE_AUTO_LOGIN_PAYLOAD__", &payload_json)
+}
+
+#[cfg(desktop)]
+pub(super) const MUSE_AUTO_LOGIN_STEP_JS: &str = r#"(() => {
+  try {
+    const cfg = __MUSE_AUTO_LOGIN_PAYLOAD__;
+    const host = (location.hostname || '').toLowerCase();
+    const path = (location.pathname || '').toLowerCase();
+    const url = location.href || '';
+    const res = (action, extra) => JSON.stringify(Object.assign({ action, url, host, path }, extra || {}));
+
+    if (document.readyState === 'loading') {
+      return res('loading');
+    }
+
+    const isVisible = (el) => {
+      if (!el || !el.isConnected || el.hidden) return false;
+      if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+      if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return false;
+      try {
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        const op = parseFloat(st.opacity);
+        if (!Number.isNaN(op) && op <= 0.05) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 6 || r.height < 6) return false;
+      } catch (_) {
+        return false;
+      }
+      return true;
+    };
+
+    const getLabel = (el) => ((el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || el.value || '') + '').replace(/\s+/g, ' ').trim();
+    const isDisabled = (el) => Boolean(el.disabled) || (el.getAttribute && el.getAttribute('aria-disabled') === 'true');
+
+    const bodyText = ((document.body && (document.body.innerText || document.body.textContent)) || '').replace(/\s+/g, ' ').trim();
+
+    // 1. Check if already authenticated on muse.ai
+    const isMuseHost = host === 'muse.ai' || host.endsWith('.muse.ai');
+    const isAuthPath = /^\/(?:login|signin|sign-in|signup|sign-up|auth|oauth|checkpoint|verify|sso)(?:\/|$)/.test(path);
+    const hasChatComposer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some((el) => {
+      if (el.disabled || el.readOnly || !isVisible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 120 && r.height > 20;
+    });
+    if (isMuseHost && !isAuthPath) {
+      if (typeof window.__mamVerifySession === 'function') {
+        try { window.__mamVerifySession(false); } catch (_) {}
+      }
+      if ((window.__mamAuthCheck && window.__mamAuthCheck.status === 'ok') || hasChatComposer) {
+        return res('authenticated');
+      }
+    }
+
+    // 2. Strict anti-bot / CAPTCHA / human challenge detection (never bypass or click)
+    const captchaEl = Array.from(document.querySelectorAll(
+      'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], iframe[src*="arkose" i], iframe[src*="funcaptcha" i], iframe[src*="captcha" i], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-running, [id*="captcha" i], [class*="captcha" i], [data-testid*="captcha" i]'
+    )).find((el) => isVisible(el));
+    const CAPTCHA_TEXT_RE = /verify you are human|confirm you['’]?re human|just a moment|checking your browser|complete the security check|complete the captcha|i['’]?m not a robot|verifikasi bahwa anda manusia|selesaikan captcha|pemeriksaan keamanan|checkpoint|account suspended|account disabled|akun ditangguhkan|akun dinonaktifkan/i;
+    if (captchaEl || CAPTCHA_TEXT_RE.test(bodyText)) {
+      return res('needs_manual', {
+        reason: 'CAPTCHA or security verification detected. Open this account to complete sign-in manually.'
+      });
+    }
+
+    // 3. New account registration / onboarding detection (existing accounts only)
+    const SIGNUP_TEXT_RE = /create (?:a )?meta account|create your meta account|buat akun meta|finish setting up your (?:meta )?account|selesaikan penyiapan akun|enter your birthday|what['’]?s your birthday|tanggal lahir|date of birth|choose (?:a )?username|pilih nama pengguna|who['’]?s using this account|agree to meta['’]?s terms/i;
+    const signupInput = Array.from(document.querySelectorAll(
+      'input[name*="birthday" i], input[name*="birth" i], select[name*="birth" i], input[name*="first_name" i], input[name*="last_name" i], input[name*="fullname" i], input[autocomplete="bday"], input[autocomplete="given-name"]'
+    )).find((el) => isVisible(el));
+    if (signupInput || SIGNUP_TEXT_RE.test(bodyText)) {
+      return res('needs_manual', {
+        reason: 'New account registration or onboarding required. Open this account to complete manually.'
+      });
+    }
+
+    // Collect visible alert / error messages if present
+    const errorNodes = Array.from(document.querySelectorAll(
+      '[role="alert"], [aria-live="assertive"], [data-testid*="error" i], [class*="error" i]'
+    )).filter((el) => isVisible(el));
+    let errorText = '';
+    for (const n of errorNodes) {
+      const txt = getLabel(n);
+      if (txt && txt.length >= 4 && txt.length <= 240) {
+        errorText = txt;
+        break;
+      }
+    }
+
+    const setNativeInputValue = (el, val) => {
+      try { el.focus(); } catch (_) {}
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && typeof desc.set === 'function') {
+        desc.set.call(el, val);
+      } else {
+        el.value = val;
+      }
+      try {
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, data: val, inputType: 'insertText' }));
+      } catch (_) {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const clickEl = (el) => {
+      try { el.focus(); } catch (_) {}
+      try {
+        const r = el.getBoundingClientRect();
+        const cx = Math.round(r.left + r.width / 2);
+        const cy = Math.round(r.top + r.height / 2);
+        const base = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
+        if (typeof PointerEvent === 'function') {
+          el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1 }, base)));
+        }
+        el.dispatchEvent(new MouseEvent('mousedown', Object.assign({ buttons: 1 }, base)));
+        if (typeof PointerEvent === 'function') {
+          el.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0 }, base)));
+        }
+        el.dispatchEvent(new MouseEvent('mouseup', Object.assign({ buttons: 0 }, base)));
+      } catch (_) {}
+      if (typeof el.click === 'function') {
+        el.click();
+      } else {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      }
+    };
+
+    const BAD_TRIGGER_RE = /google|apple|facebook|instagram|whatsapp|horizon|quest|create|sign\s*up|register|daftar|buat\s*akun|forgot|lupa|help|bantuan|privacy|terms|cookie|resend|kirim\s*ulang|back|kembali|cancel|batal|switch|change\s*email|ubah\s*email|use\s*another|gunakan\s*akun\s*lain/i;
+    const SUBMIT_BTN_RE = /^(?:continue|next|verify|confirm|submit|log\s*in|sign\s*in|send\s*code|send\s*login\s*code|lanjut|lanjutkan|berikutnya|verifikasi|konfirmasi|kirim|kirim\s*kode|masuk)$/i;
+
+    const findSubmitButton = (nearInput) => {
+      const scope = (nearInput && nearInput.closest && nearInput.closest('form, [role="dialog"], main')) || document;
+      const btns = Array.from(scope.querySelectorAll('button, [role="button"], input[type="submit"]'))
+        .filter((b) => !isDisabled(b) && isVisible(b));
+      const directSubmit = btns.find((b) => {
+        const lbl = getLabel(b);
+        return (b.type === 'submit' || SUBMIT_BTN_RE.test(lbl)) && !BAD_TRIGGER_RE.test(lbl);
+      });
+      if (directSubmit) return directSubmit;
+      const fallback = btns.find((b) => {
+        const lbl = getLabel(b);
+        return lbl && !BAD_TRIGGER_RE.test(lbl) && /(?:continue|next|verify|confirm|submit|log\s*in|sign\s*in|send|lanjut|verifikasi|konfirmasi|masuk)/i.test(lbl);
+      });
+      return fallback || null;
+    };
+
+    const submitWithEnter = (el) => {
+      try {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        const form = el.closest && el.closest('form');
+        if (form && typeof form.requestSubmit === 'function') {
+          form.requestSubmit();
+        }
+      } catch (_) {}
+    };
+
+    const visibleInputs = Array.from(document.querySelectorAll('input')).filter((inp) => {
+      const t = (inp.type || 'text').toLowerCase();
+      if (['hidden', 'checkbox', 'radio', 'submit', 'button', 'file', 'image'].includes(t)) return false;
+      if (inp.disabled || inp.readOnly) return false;
+      return isVisible(inp);
+    });
+
+    // 4. Detect OTP input(s) (split 6/8 single-char boxes or single OTP input)
+    const splitOtpInputs = visibleInputs.filter((inp) => {
+      const ml = Number(inp.getAttribute('maxlength') || '0');
+      const ac = (inp.getAttribute('autocomplete') || '').toLowerCase();
+      const im = (inp.getAttribute('inputmode') || '').toLowerCase();
+      const meta = ((inp.name || '') + ' ' + (inp.id || '') + ' ' + (inp.getAttribute('aria-label') || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+      return ml === 1 && (ac === 'one-time-code' || im === 'numeric' || im === 'tel' || /code|otp|digit|kode|verif|pin/.test(meta) || visibleInputs.length >= 6);
+    });
+    const isOtpPageText = /enter (?:the )?(?:6|8)[- ]digit|enter (?:the )?(?:verification|login|security|confirmation)?\s*code|check your email|we sent (?:a )?code|masukkan kode|kode verifikasi|kode masuk|periksa email/i.test(bodyText);
+    const singleOtpInput = splitOtpInputs.length >= 4 ? null : visibleInputs.find((inp) => {
+      const t = (inp.type || 'text').toLowerCase();
+      if (t === 'email' || t === 'password') return false;
+      const ac = (inp.getAttribute('autocomplete') || '').toLowerCase();
+      const im = (inp.getAttribute('inputmode') || '').toLowerCase();
+      const ml = Number(inp.getAttribute('maxlength') || '0');
+      const meta = ((inp.name || '') + ' ' + (inp.id || '') + ' ' + (inp.getAttribute('aria-label') || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+      if (ac === 'one-time-code') return true;
+      if (/(?:otp|verification.?code|login.?code|security.?code|kode|verif|\bcode\b)/.test(meta)) return true;
+      if ((im === 'numeric' || ml === 6 || ml === 8) && isOtpPageText) return true;
+      return false;
+    });
+
+    if (splitOtpInputs.length >= 4 || singleOtpInput) {
+      const otpVal = String(cfg.otp || '').replace(/\D/g, '');
+      if (!otpVal) {
+        return res('need_otp', { error: errorText });
+      }
+      if (!cfg.otpSubmitted) {
+        if (splitOtpInputs.length >= 4) {
+          const chars = otpVal.split('');
+          for (let i = 0; i < splitOtpInputs.length && i < chars.length; i++) {
+            setNativeInputValue(splitOtpInputs[i], chars[i]);
+          }
+          const btn = findSubmitButton(splitOtpInputs[0]);
+          if (btn) clickEl(btn);
+          else submitWithEnter(splitOtpInputs[Math.min(chars.length, splitOtpInputs.length) - 1]);
+        } else if (singleOtpInput) {
+          setNativeInputValue(singleOtpInput, otpVal);
+          const btn = findSubmitButton(singleOtpInput);
+          if (btn) clickEl(btn);
+          else submitWithEnter(singleOtpInput);
+        }
+        return res('submitted_otp');
+      }
+      if (errorText && /(?:invalid|incorrect|wrong|expired|doesn['’]?t match|salah|tidak valid|kedaluwarsa|try again|coba lagi)/i.test(errorText)) {
+        return res('otp_error', { reason: errorText });
+      }
+      return res('waiting_after_otp', { error: errorText });
+    }
+
+    // 5. Check for email-code option button (e.g., if Meta offers "Send login code to email")
+    const EMAIL_CODE_OPT_RE = /(?:send|get|email|use)\s+(?:a\s+|me\s+a\s+)?(?:login|one-time|verification|email)?\s*code|log\s*in\s+with\s+(?:a\s+)?(?:one-time\s+)?code|kirim\s+kode(?:\s+masuk|\s+ke\s+email)?|masuk\s+dengan\s+kode/i;
+    const allButtons = Array.from(document.querySelectorAll('button, [role="button"], a[href]'))
+      .filter((el) => !isDisabled(el) && isVisible(el));
+    const emailCodeBtn = allButtons.find((el) => {
+      const lbl = getLabel(el);
+      return lbl && lbl.length <= 90 && EMAIL_CODE_OPT_RE.test(lbl) && !BAD_TRIGGER_RE.test(lbl);
+    });
+
+    // 6. Password-only check (if password input is visible without an email-code alternative)
+    const passwordInput = visibleInputs.find((inp) => (inp.type || '').toLowerCase() === 'password');
+    if (passwordInput && !emailCodeBtn) {
+      return res('needs_manual', {
+        reason: 'Password login required instead of email OTP. Open this account to sign in manually.'
+      });
+    }
+    if (passwordInput && emailCodeBtn) {
+      const key = 'email_code:' + getLabel(emailCodeBtn);
+      window.__mamAutoLoginClicks = window.__mamAutoLoginClicks || {};
+      const last = window.__mamAutoLoginClicks[key] || 0;
+      if (Date.now() - last > 2500) {
+        window.__mamAutoLoginClicks[key] = Date.now();
+        clickEl(emailCodeBtn);
+        return res('clicked_trigger', { label: getLabel(emailCodeBtn) });
+      }
+      return res('waiting', { error: errorText });
+    }
+
+    // 7. Email input detection
+    const emailInput = visibleInputs.find((inp) => {
+      const t = (inp.type || 'text').toLowerCase();
+      if (t === 'email') return true;
+      const ac = (inp.getAttribute('autocomplete') || '').toLowerCase();
+      const im = (inp.getAttribute('inputmode') || '').toLowerCase();
+      const meta = ((inp.name || '') + ' ' + (inp.id || '') + ' ' + (inp.getAttribute('aria-label') || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+      return ac.includes('email') || ac === 'username' || im === 'email' || /email|e-mail|surel/.test(meta);
+    });
+    if (emailInput) {
+      if (!cfg.emailSubmitted) {
+        const emailVal = String(cfg.email || '').trim();
+        setNativeInputValue(emailInput, emailVal);
+        const btn = findSubmitButton(emailInput);
+        if (btn) clickEl(btn);
+        else submitWithEnter(emailInput);
+        return res('submitted_email');
+      }
+      if (errorText && /(?:not found|couldn['’]?t find|no account|invalid email|try again later|too many|rate limit|tidak ditemukan|email tidak valid|terlalu banyak)/i.test(errorText)) {
+        return res('error', { reason: errorText });
+      }
+      return res('waiting_after_email', { error: errorText });
+    }
+
+    // 8. Landing / method picker triggers (e.g., "Continue with email", "Log in with Meta", "Log in")
+    const TRIGGER_TIERS = [
+      /(?:continue|log\s*in|sign\s*in|proceed)\s+with\s+email|use\s+(?:your\s+)?email|lanjutkan\s+dengan\s+email|masuk\s+dengan\s+email|gunakan\s+email/i,
+      /(?:continue|log\s*in|sign\s*in)\s+with\s+meta|meta\s+account|lanjutkan\s+dengan\s+meta|masuk\s+dengan\s+meta/i,
+      /^(?:log\s*in|sign\s*in|masuk|get\s*started|mulai)$/i,
+    ];
+    window.__mamAutoLoginClicks = window.__mamAutoLoginClicks || {};
+    for (const tierRe of TRIGGER_TIERS) {
+      const cand = allButtons.find((el) => {
+        const lbl = getLabel(el);
+        return lbl && lbl.length <= 80 && tierRe.test(lbl) && !BAD_TRIGGER_RE.test(lbl);
+      });
+      if (cand) {
+        const lbl = getLabel(cand);
+        const key = host + '|' + path + '|' + lbl;
+        const last = window.__mamAutoLoginClicks[key] || 0;
+        if (Date.now() - last > 2500) {
+          window.__mamAutoLoginClicks[key] = Date.now();
+          clickEl(cand);
+          return res('clicked_trigger', { label: lbl });
+        }
+        return res('waiting', { error: errorText });
+      }
+    }
+
+    if (errorText && /(?:too many|rate limit|blocked|suspended|disabled|terlalu banyak|diblokir)/i.test(errorText)) {
+      return res('error', { reason: errorText });
+    }
+    return res('waiting', { error: errorText });
+  } catch (err) {
+    return JSON.stringify({ action: 'js_error', reason: String(err) });
+  }
+})()"#;
+
+

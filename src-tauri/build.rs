@@ -174,6 +174,11 @@ const APP_COMMANDS: &[&str] = &[
   "get_muse_approval_sweep_status",
   "start_muse_approval_sweep",
   "stop_muse_approval_sweep",
+  "test_najam_mail_connection",
+  "save_najam_mail_config",
+  "get_muse_auto_login_status",
+  "start_muse_auto_login",
+  "stop_muse_auto_login",
 ];
 
 fn inject_local_build_env() {

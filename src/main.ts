@@ -129,6 +129,10 @@ import type {
   CloudSyncPushResult,
   CloudSyncTestResult,
   MuseApprovalSweepStatus,
+  MuseAutoLoginItemStatus,
+  MuseAutoLoginStage,
+  MuseAutoLoginStatus,
+  NajamMailTestResult,
   CloudAccountDevicesResponse,
   LanSyncShareInfo,
   ManagerSnapshot,
@@ -325,6 +329,83 @@ function parseBatchCookieItems(
   return out;
 }
 
+type MuseAutoLoginEmailDraft = {
+  email: string;
+  alias: string;
+};
+
+type MuseAutoLoginFileDraft = {
+  name: string;
+  text: string;
+};
+
+const DEFAULT_NAJAM_MAIL_BASE_URL = "https://mail.najam.web.id";
+const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function parseMuseAutoLoginEmails(
+  rawText: string,
+  files: MuseAutoLoginFileDraft[] = []
+): { items: MuseAutoLoginEmailDraft[]; duplicateCount: number; invalidCount: number } {
+  const combinedLines: string[] = [];
+  if (rawText.trim()) {
+    combinedLines.push(...rawText.split(/\r?\n/));
+  }
+  for (const f of files) {
+    if (f.text.trim()) {
+      combinedLines.push(...f.text.split(/\r?\n/));
+    }
+  }
+  const seen = new Set<string>();
+  const items: MuseAutoLoginEmailDraft[] = [];
+  let duplicateCount = 0;
+  let invalidCount = 0;
+
+  for (const rawLine of combinedLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
+
+    let alias = "";
+    let email = "";
+    const sepMatch = trimmed.match(/^(.+?)(?:----|==|\t)(.+)$/);
+    if (sepMatch) {
+      const left = sepMatch[1].trim();
+      const right = sepMatch[2].trim();
+      if (SIMPLE_EMAIL_RE.test(right)) {
+        alias = left;
+        email = right.toLowerCase();
+      } else if (SIMPLE_EMAIL_RE.test(left)) {
+        email = left.toLowerCase();
+        alias = right;
+      } else {
+        invalidCount += 1;
+        continue;
+      }
+    } else if (trimmed.includes(",")) {
+      const parts = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+      const emailPart = parts.find((p) => SIMPLE_EMAIL_RE.test(p));
+      if (!emailPart) {
+        invalidCount += 1;
+        continue;
+      }
+      email = emailPart.toLowerCase();
+      alias = parts.find((p) => p !== emailPart) ?? "";
+    } else if (SIMPLE_EMAIL_RE.test(trimmed)) {
+      email = trimmed.toLowerCase();
+    } else {
+      invalidCount += 1;
+      continue;
+    }
+
+    if (seen.has(email)) {
+      duplicateCount += 1;
+      continue;
+    }
+    seen.add(email);
+    items.push({ email, alias });
+  }
+  return { items, duplicateCount, invalidCount };
+}
+
 type AccountDraft = {
   draft: string;
   proxyDraft: string;
@@ -334,10 +415,20 @@ type AccountDraft = {
   timezoneDraft: string;
   cookieDraft?: string;
   cookieImporting?: boolean;
+  addMode?: "single" | "batch" | "auto-login";
   batchMode?: boolean;
   batchTextDraft?: string;
   batchFiles?: BatchCookieItemDraft[];
   batchResult?: BatchImportAccountsUiResult | null;
+  autoLoginEmailsDraft?: string;
+  autoLoginFiles?: MuseAutoLoginFileDraft[];
+  autoLoginBaseUrlDraft?: string;
+  autoLoginApiKeyDraft?: string;
+  autoLoginShowKey?: boolean;
+  autoLoginConcurrencyDraft?: number;
+  autoLoginSkipExistingDraft?: boolean;
+  autoLoginTestingKey?: boolean;
+  autoLoginKeyTestResult?: NajamMailTestResult | null;
   error?: string;
   saving?: boolean;
   proxyTesting?: boolean;
@@ -3872,6 +3963,163 @@ let pendingPointerFlushTimer: number | null = null;
 let activeNavSwitchCmd: "switch_account" | "select_group_chat" | "select_provider" | null = null;
 let museApprovalSweepStatus: MuseApprovalSweepStatus | null = null;
 let museApprovalSweepError: string | null = null;
+let museAutoLoginStatus: MuseAutoLoginStatus | null = null;
+let museAutoLoginStopping = false;
+
+function clampMuseAutoLoginConcurrency(raw: unknown, fallback = 2): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(5, n));
+}
+
+function formatMuseAutoLoginStageMeta(stage: MuseAutoLoginStage): { label: string; cls: string } {
+  switch (stage) {
+    case "queued":
+      return { label: t("Queued"), cls: "stage-muted" };
+    case "creating_account":
+      return { label: t("Creating"), cls: "stage-run" };
+    case "opening_login":
+      return { label: t("Opening Muse"), cls: "stage-run" };
+    case "entering_email":
+      return { label: t("Entering Email"), cls: "stage-run" };
+    case "waiting_otp":
+      return { label: t("Waiting OTP"), cls: "stage-run" };
+    case "submitting_otp":
+      return { label: t("Submitting OTP"), cls: "stage-run" };
+    case "verifying":
+      return { label: t("Verifying"), cls: "stage-run" };
+    case "succeeded":
+      return { label: t("Signed in"), cls: "stage-ok" };
+    case "needs_manual":
+      return { label: t("Needs Manual"), cls: "stage-warn" };
+    case "failed":
+      return { label: t("Failed"), cls: "stage-err" };
+    case "skipped":
+      return { label: t("Skipped"), cls: "stage-muted" };
+    case "cancelled":
+      return { label: t("Cancelled"), cls: "stage-muted" };
+  }
+}
+
+function renderMuseAutoLoginProgressHtml(st: MuseAutoLoginStatus | null): string {
+  if (!st || (!st.running && st.startedAtMs === 0 && st.items.length === 0)) {
+    return "";
+  }
+  const pct = st.total > 0 ? Math.min(100, Math.round((st.completed / st.total) * 100)) : st.running ? 0 : 100;
+  const badgeText = st.running
+    ? t("Running…")
+    : st.cancelled
+      ? t("Stopped")
+      : t("Completed");
+  const badgeCls = st.running ? "is-running" : st.cancelled || st.needsManual > 0 || st.failed > 0 ? "is-warn" : "is-done";
+  const statsParts: string[] = [
+    t("Succeeded: {0}", st.succeeded),
+  ];
+  if (st.needsManual > 0) statsParts.push(t("Manual: {0}", st.needsManual));
+  if (st.failed > 0) statsParts.push(t("Failed: {0}", st.failed));
+  if (st.skipped > 0) statsParts.push(t("Skipped: {0}", st.skipped));
+
+  const rowsHtml = st.items
+    .map((item: MuseAutoLoginItemStatus) => {
+      const meta = formatMuseAutoLoginStageMeta(item.stage);
+      const canOpen = Boolean(
+        item.uuid &&
+        (item.stage === "needs_manual" || item.stage === "succeeded" || item.stage === "failed")
+      );
+      const openBtn = canOpen
+        ? `<button class="btn mini-test-btn" type="button" data-autologin-open-uuid="${escapeHtml(item.uuid!)}">${tHtml("Open")}</button>`
+        : "";
+      return `
+        <div class="muse-autologin-row">
+          <div class="muse-autologin-row-info">
+            <div class="muse-autologin-row-email" title="${escapeHtml(item.email)}">${escapeHtml(item.email)}</div>
+            ${item.message ? `<div class="muse-autologin-row-msg" title="${escapeHtml(tBackend(item.message))}">${escapeHtml(tBackend(item.message))}</div>` : ""}
+          </div>
+          <div class="muse-autologin-row-actions">
+            <span class="muse-autologin-stage-pill ${meta.cls}">${escapeHtml(meta.label)}</span>
+            ${openBtn}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="muse-sweep-progress-box" role="status" aria-live="polite">
+      <div class="muse-sweep-progress-head">
+        <span class="muse-sweep-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+        <span class="muse-sweep-meta">×${escapeHtml(String(st.concurrency || 2))}</span>
+        <span class="muse-sweep-count">${escapeHtml(t("{0} / {1} processed", st.completed, st.total))}</span>
+      </div>
+      ${
+        st.total > 0
+          ? `<progress class="muse-sweep-bar" value="${st.completed}" max="${st.total}" aria-label="${tHtml("Muse Auto Login progress")}"></progress>`
+          : ""
+      }
+      <div class="muse-sweep-stats">
+        <span>${pct}% · ${escapeHtml(statsParts.join(" · "))}</span>
+      </div>
+      ${rowsHtml ? `<div class="muse-autologin-list">${rowsHtml}</div>` : ""}
+    </div>
+  `;
+}
+
+function patchMuseAutoLoginSlotInDom(): void {
+  const slot = document.querySelector<HTMLElement>("#muse-auto-login-live-slot");
+  if (!slot) return;
+  const listEl = slot.querySelector<HTMLElement>(".muse-autologin-list");
+  const prevScrollTop = listEl ? listEl.scrollTop : 0;
+  slot.innerHTML = renderMuseAutoLoginProgressHtml(museAutoLoginStatus);
+  const nextListEl = slot.querySelector<HTMLElement>(".muse-autologin-list");
+  if (nextListEl && prevScrollTop > 0) {
+    nextListEl.scrollTop = prevScrollTop;
+  }
+  const running = Boolean(museAutoLoginStatus?.running);
+  if (!running) {
+    museAutoLoginStopping = false;
+  }
+  const stopBtn = document.querySelector<HTMLButtonElement>("#modal-autologin-stop-btn");
+  const confirmBtn = document.querySelector<HTMLButtonElement>("#modal-confirm-btn");
+  if (stopBtn && confirmBtn && modal.kind === "add" && modal.addMode === "auto-login") {
+    stopBtn.hidden = !running;
+    stopBtn.disabled = !running || museAutoLoginStopping;
+    stopBtn.textContent = museAutoLoginStopping ? t("Stopping...") : t("Stop Auto Login");
+    confirmBtn.hidden = running;
+  }
+}
+
+function buildInitialAddAccountModal(
+  targetPid: ProviderId,
+  stateRef: ManagerSnapshot | null | undefined
+): ModalMode {
+  const najam = stateRef?.settings.najamMail;
+  const isMuseDesktop =
+    targetPid === "muse" && Boolean(stateRef) && !isMobilePlatform(stateRef!.platform);
+  const initialMode: "single" | "batch" | "auto-login" =
+    isMuseDesktop && museAutoLoginStatus?.running ? "auto-login" : "single";
+  return {
+    kind: "add",
+    providerId: targetPid,
+    draft: "",
+    proxyDraft: "",
+    proxyViaRelayDraft: false,
+    proxyPoolIdDraft: "",
+    proxyPoolNodeIdDraft: "",
+    timezoneDraft: "",
+    cookieDraft: "",
+    addMode: initialMode,
+    batchMode: false,
+    autoLoginEmailsDraft: "",
+    autoLoginFiles: [],
+    autoLoginBaseUrlDraft: najam?.baseUrl?.trim() || DEFAULT_NAJAM_MAIL_BASE_URL,
+    autoLoginApiKeyDraft: najam?.apiKey ?? "",
+    autoLoginShowKey: false,
+    autoLoginConcurrencyDraft: clampMuseAutoLoginConcurrency(najam?.defaultConcurrency, 2),
+    autoLoginSkipExistingDraft: true,
+    autoLoginTestingKey: false,
+    autoLoginKeyTestResult: null,
+  };
+}
 
 function clampMuseConcurrency(raw: unknown, fallback = 10): number {
   const n = Math.round(Number(raw));
@@ -9915,10 +10163,47 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       : null;
     const cookieInfo = currentAcc ? formatCookieExpiry(currentAcc) : null;
     const accountModal = modal;
-    const isBatch = creating && Boolean(accountModal.batchMode);
+    const supportsMuseAutoLogin =
+      creating && targetProviderId === "muse" && !isMobilePlatform(platform);
+    const activeAddMode: "single" | "batch" | "auto-login" = creating
+      ? accountModal.addMode === "auto-login" && supportsMuseAutoLogin
+        ? "auto-login"
+        : accountModal.addMode === "batch" || accountModal.batchMode
+          ? "batch"
+          : "single"
+      : "single";
+    const isBatch = creating && activeAddMode === "batch";
+    const isAutoLogin = creating && activeAddMode === "auto-login";
+    const autoLoginRunning = isAutoLogin && Boolean(museAutoLoginStatus?.running);
     const batchItems = isBatch
       ? parseBatchCookieItems(accountModal.batchTextDraft ?? "", accountModal.batchFiles ?? [])
       : [];
+    const parsedAutoLogin = isAutoLogin
+      ? parseMuseAutoLoginEmails(
+          accountModal.autoLoginEmailsDraft ?? "",
+          accountModal.autoLoginFiles ?? []
+        )
+      : { items: [], duplicateCount: 0, invalidCount: 0 };
+    const autoLoginHintParts: string[] = [
+      t("{0} valid email(s) ready", String(parsedAutoLogin.items.length)),
+    ];
+    if (parsedAutoLogin.duplicateCount > 0) {
+      autoLoginHintParts.push(t("{0} duplicate(s) removed", String(parsedAutoLogin.duplicateCount)));
+    }
+    if (parsedAutoLogin.invalidCount > 0) {
+      autoLoginHintParts.push(t("{0} invalid line(s) ignored", String(parsedAutoLogin.invalidCount)));
+    }
+    const autoLoginConcurrencyPresets = [1, 2, 3, 5];
+    const autoLoginConcurrencyVal = clampMuseAutoLoginConcurrency(
+      accountModal.autoLoginConcurrencyDraft,
+      2
+    );
+    const autoLoginBaseUrlVal =
+      accountModal.autoLoginBaseUrlDraft ??
+      state.settings.najamMail?.baseUrl ??
+      DEFAULT_NAJAM_MAIL_BASE_URL;
+    const autoLoginApiKeyVal =
+      accountModal.autoLoginApiKeyDraft ?? state.settings.najamMail?.apiKey ?? "";
     const pools = state.proxyPools ?? [];
     const selectedPool = accountModal.proxyPoolIdDraft
       ? pools.find((pl) => pl.id === accountModal.proxyPoolIdDraft) ?? null
@@ -9945,13 +10230,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card account-form-modal-card">
           <div class="modal-title">${title}</div>
           ${creating ? `
-            <div class="settings-tabs account-add-mode-tabs" role="tablist">
-              <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("Single Create")}</button>
-              <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("Batch Import Cookies")}</button>
+            <div class="settings-tabs account-add-mode-tabs${supportsMuseAutoLogin ? " three-cols" : ""}" role="tablist">
+              <button class="settings-tab-btn${activeAddMode === "single" ? " active" : ""}" type="button" role="tab" aria-selected="${activeAddMode === "single" ? "true" : "false"}" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("Single Create")}</button>
+              <button class="settings-tab-btn${activeAddMode === "batch" ? " active" : ""}" type="button" role="tab" aria-selected="${activeAddMode === "batch" ? "true" : "false"}" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("Batch Import Cookies")}</button>
+              ${supportsMuseAutoLogin ? `<button class="settings-tab-btn${activeAddMode === "auto-login" ? " active" : ""}" type="button" role="tab" aria-selected="${activeAddMode === "auto-login" ? "true" : "false"}" data-add-mode="auto-login" ${saving ? "disabled" : ""}>${tHtml("Auto Login")}</button>` : ""}
             </div>
           ` : ""}
           <div class="settings-tab-body">
-          ${!isBatch ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("Display name")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
+          ${!isBatch && !isAutoLogin ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("Display name")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
           ${supportsProxy ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("Proxy route (choose a pool or a dedicated proxy)")}</label>
@@ -10039,7 +10325,57 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
-          ${isBatch ? `
+          ${isAutoLogin ? `
+            <div class="muse-autologin-section">
+              <div class="muse-autologin-card">
+                <div class="muse-autologin-card-head">
+                  <span class="muse-autologin-card-title">${tHtml("Najam Mail OTP Settings")}</span>
+                  <span class="muse-sweep-meta">${tHtml("Saved locally")}</span>
+                </div>
+                <label class="modal-desc" for="modal-autologin-base-url">${tHtml("Najam Mail URL")}</label>
+                <input id="modal-autologin-base-url" class="modal-input" type="url" maxlength="256" placeholder="https://mail.najam.web.id" value="${escapeHtml(autoLoginBaseUrlVal)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" ${saving || autoLoginRunning ? "disabled" : ""} />
+                <label class="modal-desc" for="modal-autologin-api-key">${tHtml("Najam Mail API Key (X-API-Key)")}</label>
+                <div class="muse-autologin-key-row">
+                  <input id="modal-autologin-api-key" class="modal-input" type="${accountModal.autoLoginShowKey ? "text" : "password"}" maxlength="256" placeholder="nm_live_..." value="${escapeHtml(autoLoginApiKeyVal)}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" ${saving || autoLoginRunning ? "disabled" : ""} />
+                  <button id="modal-autologin-toggle-key" class="btn mini-test-btn" type="button" aria-pressed="${accountModal.autoLoginShowKey ? "true" : "false"}" aria-label="${accountModal.autoLoginShowKey ? tHtml("Hide API key") : tHtml("Show API key")}" ${saving ? "disabled" : ""}>${accountModal.autoLoginShowKey ? tHtml("Hide") : tHtml("Show")}</button>
+                  <button id="modal-autologin-test-btn" class="btn mini-test-btn" type="button" ${saving || accountModal.autoLoginTestingKey ? "disabled" : ""}>${accountModal.autoLoginTestingKey ? tHtml("Testing...") : tHtml("Test API Key")}</button>
+                </div>
+                ${accountModal.autoLoginKeyTestResult ? `<div id="autologin-key-test-result" class="proxy-test-box ${accountModal.autoLoginKeyTestResult.ok ? "ok" : "err"}" role="status">${escapeHtml(tBackend(accountModal.autoLoginKeyTestResult.message))}</div>` : ""}
+                <div class="modal-hint">${tHtml("Saved locally on this device only (excluded from cloud sync).")}</div>
+              </div>
+
+              <div class="setting-field-head batch-cookie-head">
+                <label class="modal-desc" for="modal-autologin-emails-input">${tHtml("Muse emails (one per line, or Alias----email@domain.com)")}</label>
+                <div class="batch-cookie-actions">
+                  <button id="modal-autologin-file-btn" class="btn mini-test-btn" type="button" ${saving || autoLoginRunning ? "disabled" : ""}>${tHtml("Import .txt")}</button>
+                  ${(accountModal.autoLoginFiles?.length ?? 0) > 0 ? `<button id="modal-autologin-file-clear" class="btn mini-test-btn" type="button" ${saving || autoLoginRunning ? "disabled" : ""}>${tHtml("Clear Files ({0})", String(accountModal.autoLoginFiles?.length ?? 0))}</button>` : ""}
+                </div>
+              </div>
+              <textarea id="modal-autologin-emails-input" class="modal-textarea compact-cookie-textarea" rows="5" placeholder="${tHtml("Paste Muse emails (one per line):\nuser1@najamcorp.web.id\nAccount 2----user2@najamcorp.web.id")}" autocorrect="off" autocapitalize="none" spellcheck="false" ${saving || autoLoginRunning ? "disabled" : ""}>${escapeHtml(accountModal.autoLoginEmailsDraft ?? "")}</textarea>
+              <div class="modal-hint" id="modal-autologin-count-hint">${escapeHtml(autoLoginHintParts.join(" · "))}</div>
+
+              <label class="modal-desc" for="modal-autologin-concurrency-input">${tHtml("Parallel accounts (1–5)")}</label>
+              <div class="muse-autologin-concurrency-row">
+                <input id="modal-autologin-concurrency-input" class="modal-input muse-autologin-concurrency-input" type="number" min="1" max="5" step="1" value="${escapeHtml(String(autoLoginConcurrencyVal))}" ${saving || autoLoginRunning ? "disabled" : ""} />
+                <div class="preset-chips">
+                  ${autoLoginConcurrencyPresets
+                    .map(
+                      (n) =>
+                        `<button class="preset-chip${autoLoginConcurrencyVal === n ? " active" : ""}" data-autologin-concurrency-preset="${n}" type="button" ${saving || autoLoginRunning ? "disabled" : ""}>×${n}</button>`
+                    )
+                    .join("")}
+                </div>
+              </div>
+
+              <label class="modal-check-row">
+                <input id="modal-autologin-skip-existing" class="setting-checkbox" type="checkbox" ${accountModal.autoLoginSkipExistingDraft !== false ? "checked" : ""} ${saving || autoLoginRunning ? "disabled" : ""} />
+                <span>${tHtml("Skip emails that already exist in Muse")}</span>
+              </label>
+              <div class="modal-hint">${tHtml("Existing Muse accounts only (passwordless Email + OTP). If CAPTCHA or new registration appears, the account is paused as Needs Manual so you can click Open to finish.")}</div>
+
+              <div id="muse-auto-login-live-slot">${renderMuseAutoLoginProgressHtml(museAutoLoginStatus)}</div>
+            </div>
+          ` : isBatch ? `
             <div class="cookie-import-section">
               <div class="setting-field-head batch-cookie-head">
                 <label class="modal-desc" for="modal-batch-cookie-input">${tHtml("Batch paste or import cookies (one account per line, or separate Netscape / JSON with ---)")}</label>
@@ -10079,8 +10415,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
           <div class="modal-footer account-form-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("Clear session data?") : t("Clear sign-in data")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("Remove account")}</button></div>` : ""}
-            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Cancel")}</button>
-            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("Batch Importing...") : t("Start Batch Import ({0})", String(batchItems.length))) : (saving ? (creating ? t("Creating...") : t("Saving...")) : (creating ? t("Create and open") : t("Save")))}</button>
+            <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${autoLoginRunning ? tHtml("Close") : tHtml("Cancel")}</button>
+            ${isAutoLogin ? `<button id="modal-autologin-stop-btn" class="btn danger-outline" type="button" ${autoLoginRunning ? "" : "hidden"} ${!autoLoginRunning || museAutoLoginStopping ? "disabled" : ""}>${museAutoLoginStopping ? tHtml("Stopping...") : tHtml("Stop Auto Login")}</button>` : ""}
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${autoLoginRunning ? "hidden" : ""} ${saving ? "disabled" : ""}>${isAutoLogin ? (saving ? t("Starting...") : t("Start Auto Login ({0})", String(parsedAutoLogin.items.length))) : isBatch ? (saving ? t("Batch Importing...") : t("Start Batch Import ({0})", String(batchItems.length))) : (saving ? (creating ? t("Creating...") : t("Saving...")) : (creating ? t("Create and open") : t("Save")))}</button>
           </div>
         </div>
       </div>
@@ -16264,17 +16601,19 @@ function renderGroupMessagesHtml(
                 ${timeDividerHtml}
                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
                   <div class="group-msg-user-col">
-                    <div class="group-bubble user">
-                      ${targetSummary}
-                      ${quotedRefHtml}
-                      ${userTextHtml}
-                      ${userMediaHtml}
+                    <div class="group-bubble-row user">
                       <div class="group-save-ctx-wrap">
                         <button class="group-pin-icon-btn" data-resend-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Resend message")}" aria-label="${tHtml("Resend message")}" type="button" ${groupSending ? "disabled" : ""}>${ICON_REFRESH}</button>
                         ${quoteUserBtnHtml}
                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Copy message")}" aria-label="${tHtml("Copy message")}" type="button">${ICON_COPY}</button>
                         <button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Save to notebook")}" aria-label="${tHtml("Save to notebook")}" type="button">${ICON_NOTEBOOK_SM}</button>
                         <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Save to shared context")}" aria-label="${tHtml("Save to shared context")}" type="button">${ICON_PIN}</button>
+                      </div>
+                      <div class="group-bubble user">
+                        ${targetSummary}
+                        ${quotedRefHtml}
+                        ${userTextHtml}
+                        ${userMediaHtml}
                       </div>
                     </div>
                   </div>
@@ -16460,15 +16799,17 @@ function renderGroupMessagesHtml(
                     ${stagePill}
                     ${statusPill}
                   </div>
-                  <div class="group-bubble assistant ${msg.status === "needs_auth" || msg.status === "waiting_approval" ? "needs-auth" : msg.status === "error" ? "has-error" : ""}">
-                    ${bodyContent}
-                    ${noteActionsHtml}
-                    ${groupApprovalCard}
-                    ${authCard}
-                    ${canContinueCommander || canSummarizeAgain ? `<div class="group-error-ops">
-                      ${canContinueCommander ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" data-continue-commander type="button">${tHtml("Continue coordination")}</button>` : ""}
-                      ${canSummarizeAgain ? `<button class="mini-btn" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Summarize again")}</button>` : ""}
-                    </div>` : ""}
+                  <div class="group-bubble-row assistant">
+                    <div class="group-bubble assistant ${msg.status === "needs_auth" || msg.status === "waiting_approval" ? "needs-auth" : msg.status === "error" ? "has-error" : ""}">
+                      ${bodyContent}
+                      ${noteActionsHtml}
+                      ${groupApprovalCard}
+                      ${authCard}
+                      ${canContinueCommander || canSummarizeAgain ? `<div class="group-error-ops">
+                        ${canContinueCommander ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" data-continue-commander type="button">${tHtml("Continue coordination")}</button>` : ""}
+                        ${canSummarizeAgain ? `<button class="mini-btn" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Summarize again")}</button>` : ""}
+                      </div>` : ""}
+                    </div>
                     ${pinHoverAction}
                   </div>
                 </div>
@@ -18071,17 +18412,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const openAddModalForProvider = async (targetPid: ProviderId) => {
     if (isUnsupportedProviderId(targetPid, state)) return;
-    await setModal({
-      kind: "add",
-      providerId: targetPid,
-      draft: "",
-      proxyDraft: "",
-      proxyViaRelayDraft: false,
-      proxyPoolIdDraft: "",
-      proxyPoolNodeIdDraft: "",
-      timezoneDraft: "",
-      cookieDraft: "",
-    });
+    if (targetPid === "muse" && !isMobilePlatform(state.platform)) {
+      try {
+        museAutoLoginStatus = await invoke<MuseAutoLoginStatus>("get_muse_auto_login_status");
+      } catch {
+      }
+    }
+    await setModal(buildInitialAddAccountModal(targetPid, state));
   };
 
   const openAccountSession = async (targetPid: ProviderId, uuid: string) => {
@@ -23338,7 +23675,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    if (provider.id === "muse" && !isMobilePlatform(state.platform)) {
+      try {
+        museAutoLoginStatus = await invoke<MuseAutoLoginStatus>("get_muse_auto_login_status");
+      } catch {
+      }
+    }
+    await setModal(buildInitialAddAccountModal(provider.id, state));
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -25678,17 +26021,218 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-add-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       if (modal.kind !== "add" || modal.saving) return;
-      const nextBatch = btn.dataset.addMode === "batch";
-      if (Boolean(modal.batchMode) === nextBatch) return;
-      modal.batchMode = nextBatch;
+      const modeRaw = btn.dataset.addMode;
+      const nextMode: "single" | "batch" | "auto-login" =
+        modeRaw === "auto-login" ? "auto-login" : modeRaw === "batch" ? "batch" : "single";
+      const curMode = modal.addMode ?? (modal.batchMode ? "batch" : "single");
+      if (curMode === nextMode) return;
+      modal.addMode = nextMode;
+      modal.batchMode = nextMode === "batch";
       modal.error = undefined;
+      if (nextMode === "auto-login") {
+        try {
+          museAutoLoginStatus = await invoke<MuseAutoLoginStatus>("get_muse_auto_login_status");
+        } catch {
+        }
+      }
       modalInnerScrollTops[".settings-tab-body"] = 0;
       render();
       const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
       if (bodyEl) bodyEl.scrollTop = 0;
     });
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-autologin-base-url")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "add") return;
+    modal.autoLoginBaseUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.autoLoginKeyTestResult = null;
+    document.querySelector("#autologin-key-test-result")?.remove();
+    if (modal.error) {
+      modal.error = undefined;
+      document.querySelector("#modal-error-box")?.remove();
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-autologin-api-key")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "add") return;
+    modal.autoLoginApiKeyDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.autoLoginKeyTestResult = null;
+    document.querySelector("#autologin-key-test-result")?.remove();
+    if (modal.error) {
+      modal.error = undefined;
+      document.querySelector("#modal-error-box")?.remove();
+    }
+  });
+
+  document.querySelector("#modal-autologin-toggle-key")?.addEventListener("click", () => {
+    if (modal.kind !== "add") return;
+    modal.autoLoginShowKey = !modal.autoLoginShowKey;
+    render();
+  });
+
+  document.querySelector("#modal-autologin-test-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "add" || currentModal.saving || currentModal.autoLoginTestingKey) return;
+    const baseUrl = (currentModal.autoLoginBaseUrlDraft ?? DEFAULT_NAJAM_MAIL_BASE_URL).trim() || DEFAULT_NAJAM_MAIL_BASE_URL;
+    const apiKey = (currentModal.autoLoginApiKeyDraft ?? "").trim();
+    if (!apiKey) {
+      currentModal.error = t("Enter a Najam Mail API key first");
+      render();
+      return;
+    }
+    currentModal.error = undefined;
+    currentModal.autoLoginTestingKey = true;
+    currentModal.autoLoginKeyTestResult = null;
+    render();
+    try {
+      const res = await invoke<NajamMailTestResult>("test_najam_mail_connection", {
+        baseUrl,
+        apiKey,
+      });
+      if (modal === currentModal) {
+        currentModal.autoLoginKeyTestResult = res;
+      }
+      if (res.ok) {
+        try {
+          const nextSnap = await invoke<ManagerSnapshot>("save_najam_mail_config", {
+            config: {
+              baseUrl: res.baseUrl || baseUrl,
+              apiKey,
+              defaultConcurrency: clampMuseAutoLoginConcurrency(
+                currentModal.autoLoginConcurrencyDraft,
+                2
+              ),
+            },
+          });
+          if (acceptSnapshot(nextSnap)) {
+            syncViewModeFromSnapshot(snapshot!);
+          }
+        } catch {
+        }
+      }
+    } catch (err) {
+      if (modal === currentModal) {
+        currentModal.autoLoginKeyTestResult = {
+          ok: false,
+          baseUrl,
+          message: String(err),
+        };
+      }
+    } finally {
+      currentModal.autoLoginTestingKey = false;
+      if (modal === currentModal) {
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#modal-autologin-file-btn")?.addEventListener("click", () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "add" || currentModal.saving || museAutoLoginStatus?.running) return;
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.multiple = true;
+    picker.accept = ".txt,.csv,text/plain";
+    picker.addEventListener("change", async () => {
+      const files = Array.from(picker.files ?? []);
+      if (files.length === 0) return;
+      const loaded: MuseAutoLoginFileDraft[] = [];
+      for (const f of files) {
+        const text = await f.text();
+        if (!text.trim()) continue;
+        loaded.push({ name: f.name, text });
+      }
+      if (modal === currentModal) {
+        currentModal.autoLoginFiles = [...(currentModal.autoLoginFiles ?? []), ...loaded];
+        currentModal.error = undefined;
+        render();
+      }
+    });
+    picker.click();
+  });
+
+  document.querySelector("#modal-autologin-file-clear")?.addEventListener("click", () => {
+    if (modal.kind !== "add" || modal.saving || museAutoLoginStatus?.running) return;
+    modal.autoLoginFiles = [];
+    render();
+  });
+
+  const refreshAutoLoginCountInDom = () => {
+    if (modal.kind !== "add") return;
+    const parsed = parseMuseAutoLoginEmails(
+      modal.autoLoginEmailsDraft ?? "",
+      modal.autoLoginFiles ?? []
+    );
+    const parts = [t("{0} valid email(s) ready", String(parsed.items.length))];
+    if (parsed.duplicateCount > 0) {
+      parts.push(t("{0} duplicate(s) removed", String(parsed.duplicateCount)));
+    }
+    if (parsed.invalidCount > 0) {
+      parts.push(t("{0} invalid line(s) ignored", String(parsed.invalidCount)));
+    }
+    const hint = document.querySelector("#modal-autologin-count-hint");
+    if (hint) hint.textContent = parts.join(" · ");
+    const confirmBtn = document.querySelector<HTMLButtonElement>("#modal-confirm-btn");
+    if (confirmBtn && modal.addMode === "auto-login" && !modal.saving && !museAutoLoginStatus?.running) {
+      confirmBtn.textContent = t("Start Auto Login ({0})", String(parsed.items.length));
+    }
+  };
+
+  document.querySelector<HTMLTextAreaElement>("#modal-autologin-emails-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "add") return;
+    modal.autoLoginEmailsDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    if (modal.error) {
+      modal.error = undefined;
+      document.querySelector("#modal-error-box")?.remove();
+    }
+    refreshAutoLoginCountInDom();
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-autologin-concurrency-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "add") return;
+    modal.autoLoginConcurrencyDraft = clampMuseAutoLoginConcurrency(
+      (ev.currentTarget as HTMLInputElement).value,
+      2
+    );
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-autologin-concurrency-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "add" || modal.saving || museAutoLoginStatus?.running) return;
+      modal.autoLoginConcurrencyDraft = clampMuseAutoLoginConcurrency(
+        btn.dataset.autologinConcurrencyPreset,
+        2
+      );
+      render();
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-autologin-skip-existing")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "add") return;
+    modal.autoLoginSkipExistingDraft = (ev.currentTarget as HTMLInputElement).checked;
+  });
+
+  document.querySelector("#modal-autologin-stop-btn")?.addEventListener("click", async () => {
+    if (museAutoLoginStopping) return;
+    museAutoLoginStopping = true;
+    patchMuseAutoLoginSlotInDom();
+    try {
+      museAutoLoginStatus = await invoke<MuseAutoLoginStatus>("stop_muse_auto_login");
+    } catch {
+      museAutoLoginStopping = false;
+    }
+    patchMuseAutoLoginSlotInDom();
+  });
+
+  document.querySelector("#muse-auto-login-live-slot")?.addEventListener("click", async (ev) => {
+    const target = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-autologin-open-uuid]");
+    if (!target) return;
+    const uuid = target.dataset.autologinOpenUuid;
+    if (!uuid) return;
+    await setModal({ kind: "none" });
+    await openAccountSession("muse", uuid);
   });
 
   document.querySelector("#modal-batch-file-btn")?.addEventListener("click", () => {
@@ -27540,6 +28084,77 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const proxyUrl =
         supportsProxy && !proxyPoolId ? currentModal.proxyDraft.trim() : undefined;
       const timezone = currentModal.timezoneDraft.trim();
+
+      if (currentModal.kind === "add" && currentModal.addMode === "auto-login") {
+        if (museAutoLoginStatus?.running) return;
+        const parsed = parseMuseAutoLoginEmails(
+          currentModal.autoLoginEmailsDraft ?? "",
+          currentModal.autoLoginFiles ?? []
+        );
+        const baseUrl =
+          (currentModal.autoLoginBaseUrlDraft ?? DEFAULT_NAJAM_MAIL_BASE_URL).trim() ||
+          DEFAULT_NAJAM_MAIL_BASE_URL;
+        const apiKey = (currentModal.autoLoginApiKeyDraft ?? "").trim();
+        if (!apiKey) {
+          currentModal.error = t("Enter a Najam Mail API key first");
+          render();
+          document.querySelector<HTMLInputElement>("#modal-autologin-api-key")?.focus();
+          return;
+        }
+        if (parsed.items.length === 0) {
+          currentModal.error = t("Enter at least one valid Muse email or import a .txt file first");
+          render();
+          document.querySelector<HTMLTextAreaElement>("#modal-autologin-emails-input")?.focus();
+          return;
+        }
+        if (parsed.items.length > 100) {
+          currentModal.error = t("Auto Login supports up to 100 accounts per batch");
+          render();
+          return;
+        }
+        currentModal.error = undefined;
+        currentModal.saving = true;
+        render();
+        const proxyViaRelay =
+          supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        try {
+          const st = await invoke<MuseAutoLoginStatus>("start_muse_auto_login", {
+            request: {
+              items: parsed.items.map((it) => ({
+                email: it.email,
+                alias: it.alias || undefined,
+              })),
+              baseUrl,
+              apiKey,
+              concurrency: clampMuseAutoLoginConcurrency(
+                currentModal.autoLoginConcurrencyDraft,
+                2
+              ),
+              skipExisting: currentModal.autoLoginSkipExistingDraft !== false,
+              proxyUrl: proxyUrl ?? "",
+              timezone,
+              proxyPoolId: proxyPoolId || undefined,
+              proxyPoolNodeId: proxyPoolNodeId || undefined,
+              proxyViaRelay,
+            },
+          });
+          museAutoLoginStatus = st;
+          museAutoLoginStopping = false;
+        } catch (err) {
+          currentModal.error = String(err);
+        } finally {
+          currentModal.saving = false;
+          if (modal === currentModal) {
+            render();
+            if (currentModal.error) {
+              document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
+            } else {
+              document.querySelector("#muse-auto-login-live-slot")?.scrollIntoView({ block: "nearest" });
+            }
+          }
+        }
+        return;
+      }
 
       if (currentModal.kind === "add" && currentModal.batchMode) {
         const items = parseBatchCookieItems(
@@ -29481,6 +30096,17 @@ async function bootstrap(): Promise<void> {
       }),
       3000,
       "listen:muse-approval-sweep-progress"
+    ),
+    withBootTimeout(
+      listen<MuseAutoLoginStatus>("muse-auto-login-progress", (event) => {
+        museAutoLoginStatus = event.payload;
+        if (!event.payload.running) {
+          museAutoLoginStopping = false;
+        }
+        patchMuseAutoLoginSlotInDom();
+      }),
+      3000,
+      "listen:muse-auto-login-progress"
     ),
   ]);
 

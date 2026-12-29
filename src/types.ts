@@ -342,6 +342,58 @@ export interface MuseApprovalSweepStatus {
   finishedAtMs?: number | null;
 }
 
+export interface NajamMailConfig {
+  baseUrl: string;
+  apiKey: string;
+  defaultConcurrency: number;
+}
+
+export interface NajamMailTestResult {
+  ok: boolean;
+  baseUrl: string;
+  inboxCount?: number | null;
+  message: string;
+}
+
+export type MuseAutoLoginStage =
+  | "queued"
+  | "creating_account"
+  | "opening_login"
+  | "entering_email"
+  | "waiting_otp"
+  | "submitting_otp"
+  | "verifying"
+  | "succeeded"
+  | "needs_manual"
+  | "failed"
+  | "skipped"
+  | "cancelled";
+
+export interface MuseAutoLoginItemStatus {
+  index: number;
+  email: string;
+  alias: string;
+  uuid?: string | null;
+  stage: MuseAutoLoginStage;
+  message: string;
+  updatedAtMs: number;
+}
+
+export interface MuseAutoLoginStatus {
+  running: boolean;
+  cancelled: boolean;
+  concurrency: number;
+  total: number;
+  completed: number;
+  succeeded: number;
+  needsManual: number;
+  failed: number;
+  skipped: number;
+  startedAtMs: number;
+  finishedAtMs?: number | null;
+  items: MuseAutoLoginItemStatus[];
+}
+
 export interface AppSettings {
   minimizeToTray: boolean;
   preventSleep?: boolean;
@@ -349,6 +401,7 @@ export interface AppSettings {
   globalShortcut: string;
   autoApprove: boolean;
   museAutoApprove?: MuseAutoApproveConfig;
+  najamMail?: NajamMailConfig;
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   maxGroupMembers?: number;

@@ -9,6 +9,7 @@ mod group_transport;
 mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
+mod najam_mail;
 mod note_agent;
 mod observability;
 mod platform;
@@ -2035,6 +2036,67 @@ async fn stop_muse_approval_sweep(
     return Err("Hanya halaman manajemen akun yang dapat menghentikan pemindaian persetujuan Muse".to_string());
   }
   Ok(mgr.stop_muse_approval_sweep(&app))
+}
+
+#[tauri::command]
+async fn test_najam_mail_connection(
+  webview: tauri::Webview,
+  base_url: String,
+  api_key: String,
+) -> Result<storage::NajamMailTestResult, String> {
+  if webview.label() != "manager" {
+    return Err("Only the account manager view can test Najam Mail connectivity".to_string());
+  }
+  najam_mail::test_connection(&base_url, &api_key).await
+}
+
+#[tauri::command]
+async fn save_najam_mail_config(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  config: storage::NajamMailConfig,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Only the account manager view can save Najam Mail settings".to_string());
+  }
+  mgr.save_najam_mail_config(&app, config).await
+}
+
+#[tauri::command]
+async fn get_muse_auto_login_status(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<storage::MuseAutoLoginStatus, String> {
+  if webview.label() != "manager" {
+    return Err("Only the account manager view can read Muse Auto Login status".to_string());
+  }
+  Ok(mgr.get_muse_auto_login_status())
+}
+
+#[tauri::command]
+async fn start_muse_auto_login(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  request: storage::MuseAutoLoginRequest,
+) -> Result<storage::MuseAutoLoginStatus, String> {
+  if webview.label() != "manager" {
+    return Err("Only the account manager view can start Muse Auto Login".to_string());
+  }
+  mgr.start_muse_auto_login(&app, request).await
+}
+
+#[tauri::command]
+async fn stop_muse_auto_login(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<storage::MuseAutoLoginStatus, String> {
+  if webview.label() != "manager" {
+    return Err("Only the account manager view can stop Muse Auto Login".to_string());
+  }
+  Ok(mgr.stop_muse_auto_login(&app))
 }
 
 #[tauri::command]
@@ -4571,6 +4633,11 @@ pub fn run() {
       get_muse_approval_sweep_status,
       start_muse_approval_sweep,
       stop_muse_approval_sweep,
+      test_najam_mail_connection,
+      save_najam_mail_config,
+      get_muse_auto_login_status,
+      start_muse_auto_login,
+      stop_muse_auto_login,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
