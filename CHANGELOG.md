@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.9.0...v1.10.0) (2026-12-29)
+
+
+### Features
+
+* **muse:** add Najam Mail integration and batch Muse Auto Login ([8b2d6b9](https://github.com/xmrr4t/multi-account-manager/commit/8b2d6b9ad0cea8809490ea1c263c4027aee932a6))
+
 ## [v1.9.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.8.0...v1.9.0) (2026-12-28)
 
 
