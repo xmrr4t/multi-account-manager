@@ -38,10 +38,139 @@ permissions:
   contents: read
 
 jobs:
+  prepare-release:
+    name: Prepare Release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      release_tag: ${{ steps.release.outputs.release_tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Determine release publish target
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          INPUT_ANDROID_VARIANT: ${{ inputs.android_variant }}
+        run: |
+          should_publish="false"
+          if [ "$REF_TYPE" = "tag" ]; then
+            should_publish="true"
+          elif [ -n "$INPUT_RELEASE_TAG" ] && [ "$INPUT_PUBLISH_RELEASE" = "true" ]; then
+            should_publish="true"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_PUBLISH_RELEASE" = "true" ] && [ "$INPUT_ANDROID_VARIANT" = "release" ]; then
+            should_publish="true"
+          fi
+          echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.meta.outputs.should_publish == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Ensure GitHub Release and upload browser extension
+        id: release
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          cfg_version=$(jq -r '.version' src-tauri/tauri.conf.json)
+          if [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+            version=$(printf '%s' "$tag" | sed 's/^[vV]//')
+          elif [ -n "$INPUT_RELEASE_TAG" ]; then
+            tag="$INPUT_RELEASE_TAG"
+            version=$(printf '%s' "$tag" | sed 's/^[vV]//')
+          else
+            version="$cfg_version"
+            tag="v${version}"
+          fi
+
+          if [ ! -f browser-extension/manifest.json ]; then
+            echo "Missing browser-extension/manifest.json" >&2
+            exit 1
+          fi
+
+          pub_dir="$RUNNER_TEMP/prepare-release"
+          mkdir -p "$pub_dir"
+          zip -r "$pub_dir/multi-account-manager-browser-extension.zip" browser-extension \
+            -x '*.DS_Store' '*__MACOSX*' '*.map'
+
+          notes=$(RELEASE_VER="$version" RELEASE_TAG="$tag" python3 - <<'PY'
+          import os, pathlib, re
+
+          p = pathlib.Path("CHANGELOG.md")
+          if not p.exists():
+              raise SystemExit(0)
+          ver = os.environ["RELEASE_VER"].lstrip("vV")
+          content = p.read_text(encoding="utf-8")
+          pat = re.compile(
+              rf"(?m)^(#{{2,3}}\s+\[?v?{re.escape(ver)}(?:\]|\b)[^\n]*\n.*?)(?=^#{{1,3}}\s+\[?v?\d+\.\d+\.\d+|\Z)",
+              re.DOTALL,
+          )
+          m = pat.search(content)
+          if m:
+              print(m.group(1).strip())
+          PY
+          )
+          if [ -z "${notes:-}" ]; then
+            prev_tag=$(git tag --sort=-creatordate | grep -vxF "$tag" | head -n 1 || true)
+            if [ -n "$prev_tag" ]; then
+              notes=$(git log "${prev_tag}..HEAD" --pretty=format:"- %s" 2>/dev/null || true)
+            fi
+          fi
+          if [ -z "${notes:-}" ]; then
+            notes=$(git log -n 10 --pretty=format:"- %s" 2>/dev/null || echo "Release ${tag}")
+          fi
+          printf '%s\n' "$notes" > "$pub_dir/release-notes.txt"
+
+          ext_zip="$pub_dir/multi-account-manager-browser-extension.zip"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            ok=0
+            for attempt in 1 2 3; do
+              if gh release upload "$tag" "$ext_zip" --clobber; then
+                ok=1
+                break
+              fi
+              echo "gh release upload (browser extension) failed on attempt $attempt, retrying..." >&2
+              sleep 5
+            done
+            if [ "$ok" -ne 1 ]; then
+              exit 1
+            fi
+            if [ -z "$INPUT_RELEASE_TAG" ]; then
+              gh release edit "$tag" --title "$tag" --notes-file "$pub_dir/release-notes.txt"
+            fi
+          else
+            extra_args=()
+            if [ "$REF_TYPE" != "tag" ]; then
+              extra_args+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$tag" "$ext_zip" \
+              "${extra_args[@]}" \
+              --title "$tag" \
+              --notes-file "$pub_dir/release-notes.txt"
+          fi
+
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   desktop:
     name: ${{ matrix.name }}
+    needs: [prepare-release]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -171,6 +300,55 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.path }}
           if-no-files-found: error
+      - name: Upload desktop assets to GitHub Release
+        if: needs.prepare-release.outputs.should_publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          stage_dir=".release-upload-stage"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+          trap 'rm -rf "$stage_dir"' EXIT
+          files=()
+          if [ "$MATRIX_NAME" = "macOS & iOS" ]; then
+            mac_tar=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app.tar.gz' -type f | head -n 1)
+            mac_dmg=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' -type f | head -n 1)
+            if [ -z "$mac_tar" ] || [ -z "$mac_dmg" ]; then
+              echo "Missing macOS release asset(s)" >&2
+              exit 1
+            fi
+            cp "$mac_tar" "$stage_dir/multi-account-manager-macos-universal.app.tar.gz"
+            cp "$mac_dmg" "$stage_dir/multi-account-manager-macos-universal.dmg"
+            files+=(
+              "$stage_dir/multi-account-manager-macos-universal.app.tar.gz"
+              "$stage_dir/multi-account-manager-macos-universal.dmg"
+            )
+          elif [ "$MATRIX_NAME" = "Windows" ]; then
+            win_exe=$(find src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' -type f | head -n 1)
+            if [ -z "$win_exe" ]; then
+              echo "Missing Windows setup executable" >&2
+              exit 1
+            fi
+            cp "$win_exe" "$stage_dir/multi-account-manager-windows-x64-setup.exe"
+            files+=("$stage_dir/multi-account-manager-windows-x64-setup.exe")
+          fi
+
+          ok=0
+          for attempt in 1 2 3; do
+            if gh release upload "$RELEASE_TAG" "${files[@]}" --clobber; then
+              ok=1
+              break
+            fi
+            echo "gh release upload ($MATRIX_NAME) failed on attempt $attempt, retrying..." >&2
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
       - name: Setup Go for iOS mobile-sing-box
         if: matrix.name == 'macOS & iOS'
         uses: actions/setup-go@v7
@@ -202,11 +380,39 @@ jobs:
           name: ios-unsigned-ipa
           path: src-tauri/target/ios/multi-account-manager-ios-unsigned.ipa
           if-no-files-found: error
+      - name: Upload unsigned iOS IPA to GitHub Release
+        if: matrix.name == 'macOS & iOS' && needs.prepare-release.outputs.should_publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+        run: |
+          ios_ipa="src-tauri/target/ios/multi-account-manager-ios-unsigned.ipa"
+          if [ ! -f "$ios_ipa" ]; then
+            echo "Missing unsigned iOS IPA" >&2
+            exit 1
+          fi
+          ok=0
+          for attempt in 1 2 3; do
+            if gh release upload "$RELEASE_TAG" "$ios_ipa" --clobber; then
+              ok=1
+              break
+            fi
+            echo "gh release upload (iOS IPA) failed on attempt $attempt, retrying..." >&2
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
 
   android:
     name: Android
+    needs: [prepare-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 70
+    permissions:
+      contents: write
     env:
       NDK_VERSION: 28.2.13676358
       BUILD_TOOLS: 36.0.0
@@ -416,11 +622,40 @@ jobs:
           name: android-universal-${{ env.APK_VARIANT }}
           path: ${{ runner.temp }}/multi-account-manager-*.apk
           if-no-files-found: error
+      - name: Upload release APK to GitHub Release
+        if: needs.prepare-release.outputs.should_publish == 'true' && env.APK_VARIANT == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+        run: |
+          apk="$RUNNER_TEMP/multi-account-manager-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "Missing signed release APK" >&2
+            exit 1
+          fi
+          stage_dir=".release-upload-stage"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+          trap 'rm -rf "$stage_dir"' EXIT
+          cp "$apk" "$stage_dir/multi-account-manager-android-universal-release.apk"
+          ok=0
+          for attempt in 1 2 3; do
+            if gh release upload "$RELEASE_TAG" "$stage_dir/multi-account-manager-android-universal-release.apk" --clobber; then
+              ok=1
+              break
+            fi
+            echo "gh release upload (Android APK) failed on attempt $attempt, retrying..." >&2
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
 
   publish:
     name: Publish Release
-    needs: [desktop, android]
-    if: github.ref_type == 'tag' || (inputs.release_tag != '' && inputs.publish_release == true) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release')
+    needs: [prepare-release, desktop, android]
+    if: always() && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.should_publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -429,179 +664,171 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: macos-universal-dmg
-          path: ${{ runner.temp }}/artifacts/macos
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-x64-nsis
-          path: ${{ runner.temp }}/artifacts/windows
-      - uses: actions/download-artifact@v8
-        with:
-          name: android-universal-release
-          path: ${{ runner.temp }}/artifacts/android
-      - uses: actions/download-artifact@v8
-        with:
-          name: ios-unsigned-ipa
-          path: ${{ runner.temp }}/artifacts/ios
-      - name: Prepare release assets and latest.json
-        run: |
-          pub_dir="$RUNNER_TEMP/publish"
-          mkdir -p "$pub_dir"
-
-          mac_tar=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.app.tar.gz' -type f | head -n 1)
-          mac_dmg=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.dmg' -type f | head -n 1)
-          win_exe=$(find "$RUNNER_TEMP/artifacts/windows" -name '*-setup.exe' -type f | head -n 1)
-          android_apk=$(find "$RUNNER_TEMP/artifacts/android" -name '*-release.apk' -type f | head -n 1)
-          ios_ipa=$(find "$RUNNER_TEMP/artifacts/ios" -name '*.ipa' -type f | head -n 1)
-
-          if [ -z "$mac_tar" ] || [ -z "$mac_dmg" ] || [ -z "$win_exe" ] || [ -z "$android_apk" ] || [ -z "$ios_ipa" ]; then
-            echo "Missing required build artifact(s)" >&2
-            exit 1
-          fi
-
-          cp "$mac_tar" "$pub_dir/multi-account-manager-macos-universal.app.tar.gz"
-          cp "$mac_dmg" "$pub_dir/multi-account-manager-macos-universal.dmg"
-          cp "$win_exe" "$pub_dir/multi-account-manager-windows-x64-setup.exe"
-          cp "$android_apk" "$pub_dir/multi-account-manager-android-universal-release.apk"
-          cp "$ios_ipa" "$pub_dir/multi-account-manager-ios-unsigned.ipa"
-
-          if [ ! -f browser-extension/manifest.json ]; then
-            echo "Missing browser-extension/manifest.json" >&2
-            exit 1
-          fi
-          zip -r "$pub_dir/multi-account-manager-browser-extension.zip" browser-extension \
-            -x '*.DS_Store' '*__MACOSX*' '*.map'
-
-          cfg_version=$(jq -r '.version' src-tauri/tauri.conf.json)
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            tag="${GITHUB_REF_NAME}"
-            version=$(printf '%s' "$tag" | sed 's/^[vV]//')
-          elif [ -n "${{ inputs.release_tag }}" ]; then
-            tag="${{ inputs.release_tag }}"
-            version=$(printf '%s' "$tag" | sed 's/^[vV]//')
-          else
-            version="$cfg_version"
-            tag="v${version}"
-          fi
-
-          mac_sha=$(sha256sum "$pub_dir/multi-account-manager-macos-universal.app.tar.gz" | awk '{print $1}')
-          mac_size=$(stat -c%s "$pub_dir/multi-account-manager-macos-universal.app.tar.gz")
-          win_sha=$(sha256sum "$pub_dir/multi-account-manager-windows-x64-setup.exe" | awk '{print $1}')
-          win_size=$(stat -c%s "$pub_dir/multi-account-manager-windows-x64-setup.exe")
-          apk_sha=$(sha256sum "$pub_dir/multi-account-manager-android-universal-release.apk" | awk '{print $1}')
-          apk_size=$(stat -c%s "$pub_dir/multi-account-manager-android-universal-release.apk")
-          ipa_sha=$(sha256sum "$pub_dir/multi-account-manager-ios-unsigned.ipa" | awk '{print $1}')
-          ipa_size=$(stat -c%s "$pub_dir/multi-account-manager-ios-unsigned.ipa")
-
-          base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
-          pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          notes=$(RELEASE_VER="$version" RELEASE_TAG="$tag" python3 - <<'PY'
-          import os, pathlib, re
-
-          p = pathlib.Path("CHANGELOG.md")
-          if not p.exists():
-              raise SystemExit(0)
-          ver = os.environ["RELEASE_VER"].lstrip("vV")
-          content = p.read_text(encoding="utf-8")
-          pat = re.compile(
-              rf"(?m)^(#{{2,3}}\s+\[?v?{re.escape(ver)}(?:\]|\b)[^\n]*\n.*?)(?=^#{{1,3}}\s+\[?v?\d+\.\d+\.\d+|\Z)",
-              re.DOTALL,
-          )
-          m = pat.search(content)
-          if m:
-              print(m.group(1).strip())
-          PY
-          )
-          if [ -z "${notes:-}" ]; then
-            prev_tag=$(git tag --sort=-creatordate | grep -vxF "$tag" | head -n 1 || true)
-            if [ -n "$prev_tag" ]; then
-              notes=$(git log "${prev_tag}..HEAD" --pretty=format:"- %s" 2>/dev/null || true)
-            fi
-          fi
-          if [ -z "${notes:-}" ]; then
-            notes=$(git log -n 10 --pretty=format:"- %s" 2>/dev/null || echo "Release ${tag}")
-          fi
-
-          jq -n \
-            --arg version "$version" \
-            --arg notes "$notes" \
-            --arg pub_date "$pub_date" \
-            --arg release_page_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}" \
-            --arg mac_url "${base_url}/multi-account-manager-macos-universal.app.tar.gz" \
-            --arg mac_sha "$mac_sha" \
-            --argjson mac_size "$mac_size" \
-            --arg win_url "${base_url}/multi-account-manager-windows-x64-setup.exe" \
-            --arg win_sha "$win_sha" \
-            --argjson win_size "$win_size" \
-            --arg apk_url "${base_url}/multi-account-manager-android-universal-release.apk" \
-            --arg apk_sha "$apk_sha" \
-            --argjson apk_size "$apk_size" \
-            --arg ipa_url "${base_url}/multi-account-manager-ios-unsigned.ipa" \
-            --arg ipa_sha "$ipa_sha" \
-            --argjson ipa_size "$ipa_size" \
-            '{
-              version: $version,
-              notes: $notes,
-              pub_date: $pub_date,
-              release_page_url: $release_page_url,
-              platforms: {
-                macos: {
-                  url: $mac_url,
-                  sha256: $mac_sha,
-                  filename: "multi-account-manager-macos-universal.app.tar.gz",
-                  size: $mac_size
-                },
-                windows: {
-                  url: $win_url,
-                  sha256: $win_sha,
-                  filename: "multi-account-manager-windows-x64-setup.exe",
-                  size: $win_size
-                },
-                android: {
-                  url: $apk_url,
-                  sha256: $apk_sha,
-                  filename: "multi-account-manager-android-universal-release.apk",
-                  size: $apk_size
-                },
-                ios: {
-                  url: $ipa_url,
-                  sha256: $ipa_sha,
-                  filename: "multi-account-manager-ios-unsigned.ipa",
-                  size: $ipa_size
-                }
-              }
-            }' > "$pub_dir/latest.json"
-
-          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-          printf '%s\n' "$notes" > "$pub_dir/release-notes.txt"
-      - name: Create or update GitHub Release
+      - name: Update latest.json from uploaded release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          RELEASE_VER: ${{ needs.prepare-release.outputs.version }}
         run: |
-          pub_dir="$RUNNER_TEMP/publish"
-          files=(
-            "$pub_dir/multi-account-manager-macos-universal.app.tar.gz"
-            "$pub_dir/multi-account-manager-macos-universal.dmg"
-            "$pub_dir/multi-account-manager-windows-x64-setup.exe"
-            "$pub_dir/multi-account-manager-android-universal-release.apk"
-            "$pub_dir/multi-account-manager-ios-unsigned.ipa"
-            "$pub_dir/multi-account-manager-browser-extension.zip"
-            "$pub_dir/latest.json"
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+          import time
+
+          repo = os.environ["GH_REPO"]
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VER"].lstrip("vV")
+
+          release = json.loads(
+              subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/releases/tags/{tag}"],
+                  text=True,
+              )
           )
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-            if [ -z "${{ inputs.release_tag }}" ]; then
-              gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$pub_dir/release-notes.txt"
-            fi
-          else
-            extra_args=()
-            if [ "${{ github.ref_type }}" != "tag" ]; then
-              extra_args+=(--target "$GITHUB_SHA")
-            fi
-            gh release create "$RELEASE_TAG" "${files[@]}" \
-              "${extra_args[@]}" \
-              --title "$RELEASE_TAG" \
-              --notes-file "$pub_dir/release-notes.txt"
-          fi
+          assets_by_name = {a["name"]: a for a in (release.get("assets") or [])}
+
+          platform_files = [
+              ("macos", "multi-account-manager-macos-universal.app.tar.gz"),
+              ("windows", "multi-account-manager-windows-x64-setup.exe"),
+              ("android", "multi-account-manager-android-universal-release.apk"),
+              ("ios", "multi-account-manager-ios-unsigned.ipa"),
+          ]
+
+          def extract_sha256(digest):
+              if not digest:
+                  return None
+              clean = digest.strip()
+              if clean.lower().startswith("sha256:"):
+                  clean = clean.split(":", 1)[1].strip()
+              if len(clean) == 64 and all(c in "0123456789abcdefABCDEF" for c in clean):
+                  return clean.lower()
+              return None
+
+          def compute_sha256_by_downloading(filename, tmp_dir):
+              subprocess.check_call(
+                  [
+                      "gh",
+                      "release",
+                      "download",
+                      tag,
+                      "--pattern",
+                      filename,
+                      "--dir",
+                      tmp_dir,
+                      "--clobber",
+                  ]
+              )
+              h = hashlib.sha256()
+              with open(os.path.join(tmp_dir, filename), "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          platforms = {}
+          summary_rows = []
+
+          with tempfile.TemporaryDirectory() as tmp_dir:
+              for key, filename in platform_files:
+                  asset = assets_by_name.get(filename)
+                  if not asset:
+                      summary_rows.append((key, filename, "Pending (not uploaded yet)"))
+                      continue
+                  sha256 = extract_sha256(asset.get("digest"))
+                  if not sha256:
+                      sha256 = compute_sha256_by_downloading(filename, tmp_dir)
+                  platforms[key] = {
+                      "url": f"{base_url}/{filename}",
+                      "sha256": sha256,
+                      "filename": filename,
+                      "size": int(asset["size"]),
+                  }
+                  summary_rows.append((key, filename, "Published"))
+
+              notes = ""
+              changelog_path = pathlib.Path("CHANGELOG.md")
+              if changelog_path.exists():
+                  content = changelog_path.read_text(encoding="utf-8")
+                  pat = re.compile(
+                      rf"(?m)^(#{{2,3}}\s+\[?v?{re.escape(version)}(?:\]|\b)[^\n]*\n.*?)(?=^#{{1,3}}\s+\[?v?\d+\.\d+\.\d+|\Z)",
+                      re.DOTALL,
+                  )
+                  m = pat.search(content)
+                  if m:
+                      notes = m.group(1).strip()
+
+              if not notes:
+                  notes = (release.get("body") or "").strip()
+
+              if not notes:
+                  try:
+                      tags = subprocess.check_output(
+                          ["git", "tag", "--sort=-creatordate"],
+                          text=True,
+                      ).splitlines()
+                      prev_tag = next((t for t in tags if t and t != tag), "")
+                      if prev_tag:
+                          notes = subprocess.check_output(
+                              ["git", "log", f"{prev_tag}..HEAD", "--pretty=format:- %s"],
+                              text=True,
+                          ).strip()
+                  except subprocess.CalledProcessError:
+                      pass
+
+              if not notes:
+                  try:
+                      notes = subprocess.check_output(
+                          ["git", "log", "-n", "10", "--pretty=format:- %s"],
+                          text=True,
+                      ).strip()
+                  except subprocess.CalledProcessError:
+                      notes = f"Release {tag}"
+
+              if platforms:
+                  manifest = {
+                      "version": version,
+                      "notes": notes,
+                      "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime(
+                          "%Y-%m-%dT%H:%M:%SZ"
+                      ),
+                      "release_page_url": f"https://github.com/{repo}/releases/tag/{tag}",
+                      "platforms": platforms,
+                  }
+                  manifest_path = os.path.join(tmp_dir, "latest.json")
+                  with open(manifest_path, "w", encoding="utf-8") as f:
+                      json.dump(manifest, f, indent=2)
+                      f.write("\n")
+
+                  uploaded = False
+                  for attempt in range(1, 4):
+                      res = subprocess.run(
+                          ["gh", "release", "upload", tag, manifest_path, "--clobber"]
+                      )
+                      if res.returncode == 0:
+                          uploaded = True
+                          break
+                      print(f"gh release upload (latest.json) failed on attempt {attempt}, retrying...")
+                      time.sleep(5)
+                  if not uploaded:
+                      raise SystemExit(1)
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write(f"### Release `{tag}` Asset Status\n\n")
+                  f.write("| Platform | Asset | Status |\n")
+                  f.write("| --- | --- | --- |\n")
+                  for key, filename, status in summary_rows:
+                      f.write(f"| `{key}` | `{filename}` | {status} |\n")
+                  if platforms:
+                      f.write(f"\n`latest.json` updated with {len(platforms)}/4 platform(s).\n")
+                  else:
+                      f.write("\nNo platform installers uploaded yet; `latest.json` was not updated.\n")
+          PY
