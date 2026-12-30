@@ -376,6 +376,7 @@ impl SessionManager {
     #[cfg(windows)]
     {
       const WINDOWS_COOKIE_CACHE_TTL_MS: u64 = 6 * 60 * 60 * 1000;
+      const WINDOWS_COOKIE_EMPTY_COOLDOWN_MS: u64 = 60_000;
       const WINDOWS_COOKIE_STALE_FALLBACK_TTL_MS: u64 = 12 * 60 * 60 * 1000;
       let _ = &self.protocol_cookie_read_lock;
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "URL masuk layanan tidak valid".to_string())?;
@@ -388,8 +389,12 @@ impl SessionManager {
         let now = now_ms();
         if let Ok(cache) = self.windows_protocol_cookie_cache.lock() {
           if let Some((header, ts)) = cache.get(&base_key) {
-            if now.saturating_sub(*ts) < WINDOWS_COOKIE_CACHE_TTL_MS && !header.trim().is_empty() {
+            let age = now.saturating_sub(*ts);
+            if !header.trim().is_empty() && age < WINDOWS_COOKIE_CACHE_TTL_MS {
               return Ok(header.clone());
+            }
+            if header.trim().is_empty() && age < WINDOWS_COOKIE_EMPTY_COOLDOWN_MS {
+              return Ok(String::new());
             }
           }
         }
@@ -414,11 +419,14 @@ impl SessionManager {
         }
       }
       let now = now_ms();
-      if let Ok(cache) = self.windows_protocol_cookie_cache.lock() {
+      if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
         if let Some((cached, ts)) = cache.get(&base_key) {
           if now.saturating_sub(*ts) < WINDOWS_COOKIE_STALE_FALLBACK_TTL_MS && !cached.trim().is_empty() {
             return Ok(cached.clone());
           }
+        }
+        if !in_warm_pool {
+          cache.insert(base_key, (String::new(), now));
         }
       }
       return res;
