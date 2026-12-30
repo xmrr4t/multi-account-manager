@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.1](https://github.com/xmrr4t/multi-account-manager/compare/v1.10.0...v1.10.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **session:** improve Windows cookie caching and WebView readiness probing ([f3c83e6](https://github.com/xmrr4t/multi-account-manager/commit/f3c83e6188c6cdd0ca2e840f54eb034849f42a27))
+
+
+### Performance Improvements
+
+* **session:** add 60s cooldown cache for empty Windows cookie reads ([930bcba](https://github.com/xmrr4t/multi-account-manager/commit/930bcbae352df0f9f3fc7de27fdda795b430055b))
+
 ## [1.10.0](https://github.com/xmrr4t/multi-account-manager/compare/v1.9.0...v1.10.0) (2026-12-29)
 
 
