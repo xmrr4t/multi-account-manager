@@ -375,8 +375,11 @@ impl SessionManager {
     }
     #[cfg(windows)]
     {
+      const WINDOWS_COOKIE_CACHE_TTL_MS: u64 = 6 * 60 * 60 * 1000;
+      const WINDOWS_COOKIE_STALE_FALLBACK_TTL_MS: u64 = 12 * 60 * 60 * 1000;
       let _ = &self.protocol_cookie_read_lock;
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "URL masuk layanan tidak valid".to_string())?;
+      let base_key = base_account_key(key);
       let in_warm_pool = {
         let locked = self.inner.lock().await;
         locked.warm_pool.contains_key(key)
@@ -384,8 +387,8 @@ impl SessionManager {
       if !in_warm_pool {
         let now = now_ms();
         if let Ok(cache) = self.windows_protocol_cookie_cache.lock() {
-          if let Some((header, ts)) = cache.get(key) {
-            if now.saturating_sub(*ts) < 300_000 && !header.trim().is_empty() {
+          if let Some((header, ts)) = cache.get(&base_key) {
+            if now.saturating_sub(*ts) < WINDOWS_COOKIE_CACHE_TTL_MS && !header.trim().is_empty() {
               return Ok(header.clone());
             }
           }
@@ -395,7 +398,7 @@ impl SessionManager {
         .read_windows_cookies_for_url(app, key, url.clone())
         .await
         .map(|(header, _)| header);
-      if res.as_ref().map_or(true, |h| h.trim().is_empty()) {
+      if res.as_ref().is_ok_and(|h| h.trim().is_empty()) {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         res = self
           .read_windows_cookies_for_url(app, key, url)
@@ -405,15 +408,15 @@ impl SessionManager {
       if let Ok(ref header) = res {
         if !header.trim().is_empty() {
           if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
-            cache.insert(key.clone(), (header.clone(), now_ms()));
+            cache.insert(base_key.clone(), (header.clone(), now_ms()));
           }
           return Ok(header.clone());
         }
       }
       let now = now_ms();
       if let Ok(cache) = self.windows_protocol_cookie_cache.lock() {
-        if let Some((cached, ts)) = cache.get(key) {
-          if now.saturating_sub(*ts) < 600_000 && !cached.trim().is_empty() {
+        if let Some((cached, ts)) = cache.get(&base_key) {
+          if now.saturating_sub(*ts) < WINDOWS_COOKIE_STALE_FALLBACK_TTL_MS && !cached.trim().is_empty() {
             return Ok(cached.clone());
           }
         }

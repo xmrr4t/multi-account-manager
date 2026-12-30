@@ -1856,8 +1856,14 @@ impl SessionManager {
   }
 
   pub(super) fn invalidate_windows_protocol_cookie_cache(&self, key: &AccountKey) {
+    let base_key = base_account_key(key);
     if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
       cache.remove(key);
+      cache.remove(&base_key);
+    }
+    #[cfg(windows)]
+    if let Ok(mut specs_cache) = self.windows_cookie_specs_cache.lock() {
+      specs_cache.retain(|(k, _), _| k != key && k != &base_key);
     }
   }
 
@@ -1984,7 +1990,20 @@ impl SessionManager {
 
     let result = async {
       platform::verify_desktop_profile_binding(&webview, uuid, &profile_dir).await?;
-      Self::read_windows_webview_cookies(webview.clone(), url).await
+      let res = Self::read_windows_webview_cookies(webview.clone(), url).await?;
+      if permit.is_some() && !res.0.trim().is_empty() {
+        if let Some(spec) = resolve_provider(&key.provider_id) {
+          let hosts = spec.cookie_hosts();
+          if let Ok(specs) = platform::read_windows_cookie_specs(&webview, hosts.clone()).await {
+            if !specs.is_empty() {
+              if let Ok(mut specs_cache) = self.windows_cookie_specs_cache.lock() {
+                specs_cache.insert((base_account_key(key), hosts), (specs, now_ms()));
+              }
+            }
+          }
+        }
+      }
+      Ok::<_, String>(res)
     }
     .await;
     if permit.is_some() {
@@ -2001,6 +2020,23 @@ impl SessionManager {
     key: &AccountKey,
     allowed_hosts: Vec<String>,
   ) -> Result<Vec<platform::ImportedCookieSpec>, String> {
+    const WINDOWS_SPECS_CACHE_TTL_MS: u64 = 6 * 60 * 60 * 1000;
+    let base_key = base_account_key(key);
+    let in_warm_pool = {
+      let locked = self.inner.lock().await;
+      locked.warm_pool.contains_key(key)
+    };
+    if !in_warm_pool {
+      let now = now_ms();
+      if let Ok(specs_cache) = self.windows_cookie_specs_cache.lock() {
+        if let Some((specs, ts)) = specs_cache.get(&(base_key.clone(), allowed_hosts.clone())) {
+          if now.saturating_sub(*ts) < WINDOWS_SPECS_CACHE_TTL_MS && !specs.is_empty() {
+            return Ok(specs.clone());
+          }
+        }
+      }
+    }
+
     let Some((profile_dir, uuid, webview, permit)) = self
       .resolve_or_create_windows_cookie_webview(app, key, "sync-cookie")
       .await?
@@ -2010,7 +2046,28 @@ impl SessionManager {
 
     let result = async {
       platform::verify_desktop_profile_binding(&webview, uuid, &profile_dir).await?;
-      platform::read_windows_cookie_specs(&webview, allowed_hosts).await
+      let specs = platform::read_windows_cookie_specs(&webview, allowed_hosts.clone()).await?;
+      if !specs.is_empty() {
+        if let Ok(mut specs_cache) = self.windows_cookie_specs_cache.lock() {
+          specs_cache.insert((base_key.clone(), allowed_hosts), (specs.clone(), now_ms()));
+        }
+        if permit.is_some() {
+          if let Some(spec) = resolve_provider(&key.provider_id) {
+            if let Ok(entry_url) = Url::parse(&spec.info.entry_url) {
+              if let Ok((hdr, _)) =
+                Self::read_windows_webview_cookies(webview.clone(), entry_url).await
+              {
+                if !hdr.trim().is_empty() {
+                  if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
+                    cache.insert(base_key.clone(), (hdr, now_ms()));
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      Ok::<_, String>(specs)
     }
     .await;
 
@@ -2143,6 +2200,7 @@ impl SessionManager {
         let _ = wv.close();
       }
       if apply_res.is_ok() {
+        let cache_key = base_account_key(key);
         let seeded_header = specs
           .iter()
           .filter(|c| !c.name.trim().is_empty())
@@ -2150,12 +2208,14 @@ impl SessionManager {
           .collect::<Vec<_>>()
           .join("; ");
         if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
-          let cache_key = base_account_key(key);
           if seeded_header.is_empty() {
             cache.remove(&cache_key);
           } else {
-            cache.insert(cache_key, (seeded_header, now_ms()));
+            cache.insert(cache_key.clone(), (seeded_header, now_ms()));
           }
+        }
+        if let Ok(mut specs_cache) = self.windows_cookie_specs_cache.lock() {
+          specs_cache.retain(|(k, _), _| k != key && k != &cache_key);
         }
       }
       apply_res

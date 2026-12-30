@@ -2197,12 +2197,15 @@ impl SessionManager {
       let eff = self.effective_webview_zoom_locked(&locked, key);
       locked.record_extra_zoom_cache(webview.label(), eff, self.ui_zoom_factor());
       let in_flight = locked.in_flight_group_members.contains_key(key);
+      let is_fg_loading = locked.active_slot.as_ref().is_some_and(|s| {
+        s.account_key == *key && s.view_instance_id == view_instance_id && !s.committed
+      });
       (
         eff,
         cfg!(target_os = "macos")
           && locked.active_slot.as_ref().is_none_or(|s| !s.committed)
           && in_flight,
-        cfg!(windows) && in_flight,
+        cfg!(windows) && (in_flight || is_fg_loading),
       )
     };
     let _ = webview.set_zoom(effective_zoom);
@@ -2354,7 +2357,16 @@ impl SessionManager {
       let entry_url_early = entry_url;
       let load_gen_early = Arc::clone(load_gen);
       tauri::async_runtime::spawn(async move {
-        for wait_ms in [2500_u64, 2000_u64, 2500_u64] {
+        let mut waited_after_nav_ms: u64 = 0;
+        let mut last_gen_after_nav: Option<u64> = None;
+        for tick in 0_u32..34 {
+          let wait_ms = if tick == 0 {
+            1500_u64
+          } else if tick < 8 {
+            800_u64
+          } else {
+            1000_u64
+          };
           tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
           let probe_target = {
             let locked = mgr.inner.lock().await;
@@ -2367,21 +2379,39 @@ impl SessionManager {
               locked.warm_pool.get(&key).and_then(|entry| {
                 if entry.view_instance_id != view_instance_id
                   || !entry.alive_flag.load(Ordering::SeqCst)
-                  || entry.navigation_reached
                   || entry.paint_ready
                 {
                   None
                 } else {
-                  Some((entry.webview_label.clone(), Arc::clone(&entry.alive_flag)))
+                  Some((
+                    entry.webview_label.clone(),
+                    Arc::clone(&entry.alive_flag),
+                    entry.navigation_reached,
+                  ))
                 }
               })
             }
           };
-          let Some((wv_label, alive_flag)) = probe_target else {
+          let Some((wv_label, alive_flag, nav_reached)) = probe_target else {
             return;
           };
           if !alive_flag.load(Ordering::SeqCst) {
             return;
+          }
+          if nav_reached {
+            let cur_gen = load_gen_early.load(Ordering::SeqCst);
+            if last_gen_after_nav == Some(cur_gen) {
+              waited_after_nav_ms = waited_after_nav_ms.saturating_add(wait_ms);
+            } else {
+              last_gen_after_nav = Some(cur_gen);
+              waited_after_nav_ms = 0;
+            }
+            if waited_after_nav_ms < 2000 {
+              continue;
+            }
+          } else {
+            last_gen_after_nav = None;
+            waited_after_nav_ms = 0;
           }
           let Some(wv) = app.get_webview(&wv_label) else {
             return;
@@ -2390,29 +2420,40 @@ impl SessionManager {
             if !alive_flag.load(Ordering::SeqCst) {
               return;
             }
-            let already_reached = {
+            let current_url = match wv.url() {
+              Ok(u) if u.scheme() == "https" => u,
+              Ok(_) => continue,
+              Err(_) => entry_url_early.clone(),
+            };
+            let still_unready = {
               let locked = mgr.inner.lock().await;
-              locked.warm_pool.get(&key).is_none_or(|entry| {
-                entry.view_instance_id != view_instance_id
-                  || entry.navigation_reached
-                  || entry.paint_ready
+              locked.warm_pool.get(&key).is_some_and(|entry| {
+                entry.view_instance_id == view_instance_id && !entry.paint_ready
               })
             };
-            if already_reached {
+            if !still_unready {
               return;
             }
             let expected_gen = load_gen_early.fetch_add(1, Ordering::SeqCst) + 1;
             mgr
               .wait_paint_and_finalize_desktop(
                 &app,
-                key,
+                key.clone(),
                 view_instance_id,
-                entry_url_early,
+                current_url,
                 expected_gen,
                 false,
               )
               .await;
-            return;
+            let done = {
+              let locked = mgr.inner.lock().await;
+              locked.warm_pool.get(&key).is_none_or(|entry| {
+                entry.view_instance_id != view_instance_id || entry.paint_ready
+              })
+            };
+            if done {
+              return;
+            }
           }
         }
       });
@@ -2423,7 +2464,7 @@ impl SessionManager {
       let app = app.clone();
       let key = key.clone();
       tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(35)).await;
         mgr.fail_initial_proxy_load(
           &app,
           key,
@@ -2633,10 +2674,11 @@ impl SessionManager {
         return;
       }
       locked.warm_pool.get_mut(&key).and_then(|e| {
-        if e.view_instance_id == view_instance_id
-          && e.load_gen.load(Ordering::SeqCst) == expected_load_gen
-        {
-          e.navigation_reached = true;
+        if e.view_instance_id != view_instance_id {
+          return None;
+        }
+        e.navigation_reached = true;
+        if e.load_gen.load(Ordering::SeqCst) == expected_load_gen {
           Some((
             e.webview_label.clone(),
             e.paint_ready,

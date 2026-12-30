@@ -1438,9 +1438,7 @@ impl SessionManager {
         .await
       {
         Ok(_) => {
-          if let Ok(mut cache) = self.windows_protocol_cookie_cache.lock() {
-            cache.remove(&key);
-          }
+          self.invalidate_windows_protocol_cookie_cache(&key);
           cookie_ok_keys.insert(key.clone());
           if !refreshed_keys.contains(&key) {
             refreshed_keys.push(key);

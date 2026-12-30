@@ -1271,6 +1271,10 @@ pub struct SessionManager {
   windows_cookie_read_semaphore: Arc<tokio::sync::Semaphore>,
   protocol_cookie_read_lock: tokio::sync::Mutex<()>,
   windows_protocol_cookie_cache: std::sync::Mutex<HashMap<AccountKey, (String, u64)>>,
+  #[cfg(windows)]
+  windows_cookie_specs_cache: std::sync::Mutex<
+    HashMap<(AccountKey, Vec<String>), (Vec<platform::ImportedCookieSpec>, u64)>,
+  >,
   #[cfg(any(desktop, target_os = "android"))]
   cue_login_state: std::sync::Mutex<PendingCueLoginState>,
   hark_login_state: std::sync::Mutex<PendingHarkLoginState>,
@@ -1486,6 +1490,8 @@ impl SessionManager {
       windows_cookie_read_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
       protocol_cookie_read_lock: tokio::sync::Mutex::new(()),
       windows_protocol_cookie_cache: std::sync::Mutex::new(HashMap::new()),
+      #[cfg(windows)]
+      windows_cookie_specs_cache: std::sync::Mutex::new(HashMap::new()),
       #[cfg(any(desktop, target_os = "android"))]
       cue_login_state: std::sync::Mutex::new(PendingCueLoginState::default()),
       hark_login_state: std::sync::Mutex::new(PendingHarkLoginState::default()),
@@ -4375,14 +4381,15 @@ impl SessionManager {
     let auto_approve = locked.store.settings.auto_approve;
     let muse_auto_approve = locked.store.settings.muse_auto_approve.clone();
     for entry in locked.warm_pool.values() {
+      let is_active_loading = Some(&entry.webview_label) == active_loading_label.as_ref();
       let keep_visible = Some(&entry.webview_label) == active_committed_label.as_ref()
-        || (stage_loading_behind && Some(&entry.webview_label) == active_loading_label.as_ref())
+        || (stage_loading_behind && is_active_loading)
         || extra_rects.contains_key(&entry.account_key);
       let keep_group_behind =
         group_work_behind && locked.in_flight_group_members.contains_key(&entry.account_key);
-      let keep_group_offscreen_win = !keep_visible
+      let keep_offscreen_win = !keep_visible
         && group_work_offscreen_win
-        && locked.in_flight_group_members.contains_key(&entry.account_key);
+        && (locked.in_flight_group_members.contains_key(&entry.account_key) || is_active_loading);
       if keep_group_behind {
         Self::resume_warm_entry_if_needed(app, entry, auto_approve, &muse_auto_approve);
         let rect = (left_phys as i32, top_phys as i32, right_phys, wv_height_phys);
@@ -4395,7 +4402,7 @@ impl SessionManager {
             let _ = wv.show();
           }
         }
-      } else if keep_group_offscreen_win {
+      } else if keep_offscreen_win {
         Self::resume_warm_entry_if_needed(app, entry, auto_approve, &muse_auto_approve);
         let offscreen_x = (phys_size.width.max(3000) + 1200) as i32;
         let park_w = right_phys.max(800);
